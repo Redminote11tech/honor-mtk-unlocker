@@ -362,6 +362,18 @@ fn der_contents(raw: &[u8]) -> Option<&[u8]> {
 /// `decoded[0]` is the inner TBS certificate SEQUENCE. So we descend two
 /// levels: outer contents -> child 0 (TBS) -> its contents -> index children.
 fn override_hashes(cert2: &[u8]) -> Option<([u8; 32], [u8; 32])> {
+    // Override format: 0xA0 <len> { OID hh, BITSTRING hh, OID ih, BITSTRING ih }
+    //                 followed by the original cert2 DER.
+    if !cert2.is_empty() && cert2[0] == 0xa0 {
+        let content = der_contents(cert2)?;
+        let hh_tlv = child_tlv(content, 1)?;
+        let ih_tlv = child_tlv(content, 3)?;
+        let mut hh = [0u8; 32];
+        let mut ih = [0u8; 32];
+        hh.copy_from_slice(&hh_tlv[3..35]);
+        ih.copy_from_slice(&ih_tlv[3..35]);
+        return Some((hh, ih));
+    }
     let outer = der_contents(cert2)?;
     let tbs_tlv = child_tlv(outer, 0)?;
     let tbs = der_contents(&tbs_tlv)?;
@@ -369,7 +381,6 @@ fn override_hashes(cert2: &[u8]) -> Option<([u8; 32], [u8; 32])> {
     let image_hash_tlv = child_tlv(tbs, 10)?;
     let mut hh = [0u8; 32];
     let mut ih = [0u8; 32];
-    // BIT STRING content is [unused_bits byte][hash...]
     hh.copy_from_slice(&header_hash_tlv[3..35]);
     ih.copy_from_slice(&image_hash_tlv[3..35]);
     Some((hh, ih))

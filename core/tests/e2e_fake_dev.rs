@@ -176,11 +176,20 @@ fn fake_device_full_flow() {
         "readback not ok:\n{out}\n{err}"
     );
 
-    // lk_a / lk_b now equal the proven patched image.
-    let expected = std::fs::read(format!("{FIXTURES}/lk_71_a_patched.bin")).unwrap();
+    // lk_a / lk_b now equal the patched + re-signed (cert2) image, padded to
+    // the original partition size.
+    let patched = std::fs::read(format!("{FIXTURES}/lk_71_a_patched.bin")).unwrap();
+    let orig = std::fs::read(format!("{FIXTURES}/lk_71_a_original.bin")).unwrap();
+    let mut expected = honor_core::lk::re_sign_cert2(&patched).unwrap();
+    if expected.len() < orig.len() {
+        expected.resize(orig.len(), 0);
+    }
     for name in ["lk_a", "lk_b"] {
         let got = std::fs::read(dev_by_name.join(name)).unwrap();
-        assert_eq!(got, expected, "{name} not patched byte-identically");
+        assert_eq!(
+            got, expected,
+            "{name} not patched+signed+pad byte-identically"
+        );
     }
     // Backups exist for LK slots only.
     for b in ["lk_a-original.bin", "lk_b-original.bin"] {

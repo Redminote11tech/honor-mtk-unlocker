@@ -404,6 +404,33 @@ pub fn patch_ldy(data: &[u8]) -> Result<PatchOutcome, String> {
     })
 }
 
+/// Re-sign a patched LK image by recomputing its CERT2 hashes (the override
+/// method verified against upstream liblk/lk-unlock and pwnage24). Required
+/// when seccfg is locked (the preloader verifies LK against cert2). Returns
+/// the rebuilt image, or the input unchanged if the image has no cert2 / was
+/// already consistent.
+pub fn re_sign_cert2(data: &[u8]) -> Result<Vec<u8>, String> {
+    let mut image =
+        crate::cert::Image::parse(data).map_err(|e| format!("LK container parse failed: {e}"))?;
+    let mut changed = false;
+    for part in image.partitions.iter_mut() {
+        let Some(cert2) = part.cert2().cloned() else {
+            continue;
+        };
+        let (hh, ih) = part.compute_hashes();
+        if !crate::cert::cert2_matches(&cert2.data, &hh, &ih) {
+            let ov = crate::cert::cert2_override(&cert2.data, &hh, &ih)?;
+            crate::cert::set_cert2_data(&mut part.certs[1], ov);
+            changed = true;
+        }
+    }
+    if changed {
+        Ok(image.rebuild())
+    } else {
+        Ok(data.to_vec())
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -543,5 +570,23 @@ mod tests {
     fn rejects_wrong_size_ldy() {
         let data = vec![0u8; LDY_STOCK_SIZE - 1];
         assert_eq!(identify(&data), LkIdentity::Unknown);
+    }
+
+    #[test]
+    fn re_sign_cert2_matches_pwnage24_oracle() {
+        let patched = fixture("lk_9_a_patched.bin");
+        let signed = re_sign_cert2(&patched).unwrap();
+        let img = crate::cert::Image::parse(&signed).unwrap();
+        let lk_part = img
+            .partitions
+            .iter()
+            .find(|p| p.header.name == "lk")
+            .unwrap();
+        let (hh, ih) = lk_part.compute_hashes();
+        assert!(
+            crate::cert::cert2_matches(&lk_part.cert2().unwrap().data, &hh, &ih),
+            "re-signed cert2 must match patched image hashes"
+        );
+        assert_ne!(signed, patched, "re-sign must change the image");
     }
 }

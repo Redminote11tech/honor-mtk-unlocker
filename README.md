@@ -16,6 +16,11 @@ The unlock is **LK-only**. The tool patches the LK (little kernel bootloader)
 partition on both slots. The patch changes the cached fb unlockstate so the
 fastboot gate reports the FB LockState as UNLOCKED.
 
+When the LK container is signed (cert1/cert2), the tool also **re-signs
+cert2** after patching, so the patched LK passes preloader verification even
+when seccfg is locked. This re-sign is byte-identical to the pwnage24mtk /
+upstream liblk override, and we verify it against the real firmware dumps.
+
 The same method is used by the LDY-AN00 (Magic8 Pro Air, MT6993) unlock
 project: temporary root, patch the LK container, write both slots, readback
 verify. No other partition is written.

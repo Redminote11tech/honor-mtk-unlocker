@@ -137,7 +137,7 @@ pub fn plan(
         match plan.identity.as_str() {
             "original" => {
                 steps.push(format!(
-                    "patch {name} at {} (fb unlockstate)",
+                    "patch {name} at {} (fb unlockstate) + re-sign cert2",
                     plan.variant.clone().unwrap_or_default()
                 ));
             }
@@ -220,11 +220,27 @@ pub fn execute(
 
         let PatchOutcome {
             data: patched,
-            sha256_after,
+            sha256_after: _patch_sha,
             ..
         } = lk::patch(&data, variant)?;
 
-        partition::write_bytes(session, &path, &patched)?;
+        // Re-sign cert2 so the patched LK passes preloader verification when
+        // seccfg is locked (the cert2 hashes covered the stock bytes).
+        let signed = lk::re_sign_cert2(&patched)?;
+        let mut write_data = if signed != patched {
+            notes.push(format!("{name} cert2 re-signed"));
+            signed
+        } else {
+            patched
+        };
+        // Pad back to the original partition size so the readback of the full
+        // partition matches what we wrote.
+        if write_data.len() < data.len() {
+            write_data.resize(data.len(), 0);
+        }
+        let sha256_after = lk::sha256(&write_data);
+
+        partition::write_bytes(session, &path, &write_data)?;
         writes.push(name.into());
         let ok = partition::verify_readback(session, &path, &sha256_after, 1024)?;
         if !ok {
