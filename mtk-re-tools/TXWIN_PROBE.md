@@ -41,10 +41,11 @@ a device until this probe is to be run — the only unit to probe is the Honor
    - Accepted → OTP unfused → self-signed DA path confirmed; skip TXWIN.
    - Rejected → key check lives in mask-ROM/other; proceed with the TXWIN
      overflow below.
-     0x27a680/0x27a718/0x27abfc contain buf ptr +0x10 → +0x1c, maxlen
-     0x400 at +0x14; the dev struct at 0x279d9c points at the RX URB.
-   - Also dump `0x27AD50..0x27AE00` to locate the DAA state word (expect a
-     0x11 or 0x22 near the chain pointer; zeroing it must flip the gate).
+1. If plain `Read32` is available, dump `0x27A600..0x27AC00` and verify the
+   URB structs at 0x27a680/0x27a718/0x27abfc (buf ptr +0x10 → +0x1c,
+   maxlen 0x400 at +0x14, dev struct 0x279d9c pointing at the RX URB).
+   Also dump `0x27AD50..0x27AE00` to locate the DAA state word (expect
+   0x11/0x22 near the chain pointer).
 3. If plain `Read32` is blocked (memread=false — expected), go straight to
    the TXWIN attempt:
    - Trigger the overflow during the READY pre-handshake: 3 queued bulk OUTs
