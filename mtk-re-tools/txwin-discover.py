@@ -157,30 +157,38 @@ def gen_target_json(g: Gate, meta: dict) -> dict:
         "desc": meta.get(
             "desc",
             "MT6833 (Dimensity 6020) preloader DAA gate located statically; "
-            "USB/URB geometry pending.",
+            "USB/URB geometry located statically; RX URB identity + fake "
+            "URB placement pending live confirmation.",
         ),
-        "status": "static-geometry-pending",
+        "status": "static-geometry-located",
         "vid": "0x0E8D",
         "pid": "0x2000",
         "daa_state": f"0x{g.slot_va:X} (chain {g.derefs} derefs, "
                      f"static ptr 0x{g.ptr_val:X} if present)",
         "gate_fn": f"0x{g.fn_va:X}",
         "vfy_addr": f"0x{g.log_fn:X}",
-        # USB geometry: requires URB/EP discovery (mt_usb_dev structures).
+        # MT6833 USB geometry (static, from driver RE):
+        #   HW base 0x11200000, dev struct 0x279d9c; URB objects are 0x41c
+        #   bytes with payload inlined at +0x1c, buf ptr at +0x10, max/actual
+        #   length at +0x14/+0x18. Three URB bases come from the global
+        #   pointer table at 0x26ddc0+ (0x27a680 / 0x27a718 / 0x27abfc).
+        "usb_hw_base": "0x11200000",
+        "usb_dev": "0x279d9c",
+        "urb_size": "0x41c",
+        "buf_off": "0x10",
+        "payload_off": "0x1c",
+        "len_off": "0x18",
+        "maxlen_off": "0x14",
+        "data_len": "0x400",
+        "urb_candidates": ["0x27a680", "0x27a718", "0x27abfc"],
+        "ep_count": 4,
+        "ep_stride": "0x1c",
+        "hs_packet": 512,
         "ep0_urb": None,
         "in_urb": None,
         "rx_urb": None,
-        "urb_size": None,
-        "buf_off": None,
-        "p_buf_off": None,
-        "len_off": None,
-        "actual_off": None,
-        "data_len": None,
         "ep_array_off": None,
-        "ep_stride": None,
-        "ep_count": None,
         "fake_urb": None,
-        "hs_packet": 512,
     }
 
 
