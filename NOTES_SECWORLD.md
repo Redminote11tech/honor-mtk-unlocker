@@ -120,3 +120,39 @@ invasive lever; not proven necessary.
 - Exact OEM dispatch table layout (string-derived list).
 - Whether preloader accepts unsigned/patched LK at seccfg state 3 (still the
   known flash gamble; DA closed by 9 OTA).
+
+---
+
+# MTK preloader TXWIN exploit — MT6833 applicability (2026-12-07)
+
+Source: `mtk_preloader_txwin_exploit` (public disclosure). Preloader USB
+buffer overflow in the pre-handshake "READY" phase → TX-buffer pointer
+overwrite → arbitrary RAM write → clear DAA (Download Agent auth) gate →
+unverified/arbitrary DA accepted. Preceeding SLA/DAA checks; works on V5/V6
+preloaders with high-speed USB (512 B packets).
+
+## MT6833 (Honor 90 Lite CRT-NX1) static findings
+
+Current preloader = `pl-dump/preloader_a.bin` (1 MiB partition, GFH `MMM`
+@ 0x1000, load bias 0x200F00; identical image across MagicOS 7.1→9, so the
+9 OTA did not change the preloader, only fuse/ARB state).
+
+- Chip hwcode 0x989, SBC/SLA/DAA all enabled (preloader handshake JSON).
+- DAA gate function located at **VA 0x24BAC8** (file 0x4ABC8). Pattern:
+  `ldr r3,[pc,#imm]; add r3,pc` → slot `0x26DE30` → `0x27AD8C` → state word;
+  `cmp #0x11 / #0x22`, `cbnz`→error log, and **state==0 → return 0**
+  (verification disabled). Zeroing the state word unlocks arbitrary DA.
+- Verified via `mtk-re-tools/txwin-discover.py` (capstone), matches manual
+  disassembly; the string table at 0x53AAA (`usbdl_vfy_da:disabled`)
+  confirms this is the download.c DAA path.
+
+## Remaining work before TXWIN can execute on MT6833
+
+- USB/URB geometry (mt_usb_dev structs, URB addresses, EP table, RX-buffer
+  windows, fake-URB placement) — the Antumbra target JSON fields that are
+  still null. Requires either deeper static RE of the USB driver objects or
+  on-device probing of the exploit itself (echo/RAM readback).
+- An AArch32 Thumb-2 port of the overflow/forge sequence (the shipped exe is
+  Windows-only and targets MT6899 rodin / MT6989 rothko).
+- NOTE: the shipped exploit repo contains only a compiled exe + target JSON;
+  no Rust source. Porting is independent implementation from the disclosure.
