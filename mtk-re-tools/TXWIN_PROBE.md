@@ -46,7 +46,7 @@ a device until this probe is to be run — the only unit to probe is the Honor
    maxlen 0x400 at +0x14, dev struct 0x279d9c pointing at the RX URB).
    Also dump `0x27AD50..0x27AE00` to locate the DAA state word (expect
    0x11/0x22 near the chain pointer).
-3. If plain `Read32` is blocked (memread=false — expected), go straight to
+2. If plain `Read32` is blocked (memread=false — expected), go straight to
    the TXWIN attempt:
    - Trigger the overflow during the READY pre-handshake: 3 queued bulk OUTs
      of 512 B, each exceeding the 0x400 window so the forged EP/URB struct
@@ -54,7 +54,7 @@ a device until this probe is to be run — the only unit to probe is the Honor
    - Use the static geometry above to place the fake URB with `buf` pointing
      at the DAA state word, then complete the handshake; verify `status2 =
      0000` (prove-daa) and that the stock DA upload then succeeds.
-4. Confirmations that prove success:
+3. Confirmations that prove success:
    - `--prove-daa` reports D7 status2 = 0000.
    - An unsigned/custom DA is accepted (arbitrary DA), i.e. the original
      `DA closed by 9 OTA` failure disappears.
