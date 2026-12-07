@@ -28,16 +28,19 @@ a device until this probe is to be run — the only unit to probe is the Honor
    struct per the V6 variant, or TX pointer per V5).
 2. **URB/EP layout adjacency** — confirm the object right below/after the RX
    buffer (the read `mt_usb_dev` / EP struct).
-3. **DAA state word physical address** written at runtime (chain is static but
-   the final word is RAM-init; zero `*(0x27AD8C)` or the word it points to).
-
 ## Probe steps (run with the Honor in preloader mode only)
 
-1. Boot device into preloader (USB download) mode. Check handshake with
-   mtkclient/Antumbra: `=> hw code 0x989`, SBC/SLA/DAA true.
-2. **Try plain RAM read first** (no exploit):
-   - mtkclient: `mtk rd 0x27A610 0x100` (or `dump-mem`/`rd` equivalents).
-   - If `Read32` works, dump `0x27A600..0x27AC00` and verify: URB structs at
+0. **Test 0 — blank-OTP / custom-key check (do this first, it may make the
+   whole overflow unnecessary).** Evidence from `efuse-dump/efuse.bin`:
+   the 512 KB efuse partition is 99.9% zero with no RSA root-key material
+   (only `0xAAAAAAAA` fill + small fuse-config values). If OTP is genuinely
+   unfused, a **self-signed DA** (our own RSA keypair) should be accepted by
+   the preloader without any exploit.
+   - Generate RSA keypair, sign a custom DA/preloader image.
+   - Attempt upload via mtkclient/Antumbra.
+   - Accepted → OTP unfused → self-signed DA path confirmed; skip TXWIN.
+   - Rejected → key check lives in mask-ROM/other; proceed with the TXWIN
+     overflow below.
      0x27a680/0x27a718/0x27abfc contain buf ptr +0x10 → +0x1c, maxlen
      0x400 at +0x14; the dev struct at 0x279d9c points at the RX URB.
    - Also dump `0x27AD50..0x27AE00` to locate the DAA state word (expect a
