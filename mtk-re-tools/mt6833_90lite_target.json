@@ -1,0 +1,33 @@
+{
+  "name": "mt6833_90lite",
+  "desc": "MT6833 (Dimensity 6020) preloader. DAA gate + USB geometry verified by RE subagents. Overflow mechanism confirmed live; RX URB base runtime-pending.",
+  "status": "static-verified (overflow live)",
+  "vid": "0x0E8D",
+  "pid": "0x2000",
+  "daa_state": "0x26DF30 (chain 2 derefs, static ptr 0x27AD8C BSS, runtime-init)",
+  "gate_fn": "0x24BBC8",
+  "vfy_addr": "0x24BBC8",
+  "usb_hw_base": "0x11200000",
+  "usb_dev": "0x279E9C",
+  "urb_size": "0x41c",
+  "buf_off": "0x10",
+  "payload_off": "0x1c",
+  "len_off": "0x18",
+  "maxlen_off": "0x14",
+  "data_len": "0x400",
+  "urb_candidates": [
+    "0x279DA8",
+    "0x27A1D8",
+    "0x27A718"
+  ],
+  "ep_count": 4,
+  "ep_stride": "0x1c",
+  "ep_map": "EP1 OUT=RX, EP1 IN=TX, EP3 IN=status; RX URB ptr at [0x279EBC] runtime",
+  "overflow": "LIVE: DMA drain 0x2467d8-0x246814 no maxlen clamp; actual_len += packet_count",
+  "hs_packet": 512,
+  "ep0_urb": null,
+  "in_urb": null,
+  "rx_urb": null,
+  "ep_array_off": null,
+  "fake_urb": null
+}
