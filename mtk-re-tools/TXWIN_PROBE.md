@@ -56,12 +56,4 @@ mechanism is proven regardless: the drain's unbounded append writes past the
   gate clear.
 - Keep the exact probe capture (UART/verbose) for the record.
 
-## Notes / risks
 
-- If the preloader has an updated USB driver (bounds-checked copies), the
-  overflow will simply not trigger — device stays in handshake loop. If so,
-  stop; do not attempt other paths.
-- The old leaked auth DA for MT6833 is present locally as
-  `DA_PL_M6833_HONOR.bin` — it is the DA that should be used to validate the
-  gate clear.
-- Keep the exact probe capture (UART/verbose) for the record.
