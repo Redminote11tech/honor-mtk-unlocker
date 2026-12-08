@@ -46,23 +46,15 @@ mechanism is proven regardless: the drain's unbounded append writes past the
    then complete the handshake; verify status2 = 0000 and that the stock DA
    upload then succeeds.
 3. Confirmations: `--prove-daa` status2 = 0000; unsigned/custom DA accepted.
-1. If plain `Read32` is available, dump `0x27A600..0x27AC00` and verify the
-   URB structs at 0x27a680/0x27a718/0x27abfc (buf ptr +0x10 → +0x1c,
-   maxlen 0x400 at +0x14, dev struct 0x279d9c pointing at the RX URB).
-   Also dump `0x27AD50..0x27AE00` to locate the DAA state word (expect
-   0x11/0x22 near the chain pointer).
-2. If plain `Read32` is blocked (memread=false — expected), go straight to
-   the TXWIN attempt:
-   - Trigger the overflow during the READY pre-handshake: 3 queued bulk OUTs
-     of 512 B, each exceeding the 0x400 window so the forged EP/URB struct
-     lands in the second 512-byte window (same technique as rodin).
-   - Use the static geometry above to place the fake URB with `buf` pointing
-     at the DAA state word, then complete the handshake; verify `status2 =
-     0000` (prove-daa) and that the stock DA upload then succeeds.
-3. Confirmations that prove success:
-   - `--prove-daa` reports D7 status2 = 0000.
-   - An unsigned/custom DA is accepted (arbitrary DA), i.e. the original
-     `DA closed by 9 OTA` failure disappears.
+## Notes / risks
+
+- The drain is unbounded (verified), so the overflow will trigger; the risk
+  is the forge writing the wrong object or a bad address (recoverable by
+  power-cycle; watchdog may reset).
+- The old leaked auth DA for MT6833 is present locally as
+  `DA_PL_M6833_HONOR.bin` — it is the DA that should be used to validate the
+  gate clear.
+- Keep the exact probe capture (UART/verbose) for the record.
 
 ## Notes / risks
 
