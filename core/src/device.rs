@@ -47,7 +47,8 @@ pub fn is_honor90_lite(model: &str) -> bool {
 /// True when the SoC is MediaTek: platform starts with mt, or the SoC model
 /// contains MT. Snapdragon and others fail this.
 pub fn is_mtk_platform(platform: &str, soc_model: &str) -> bool {
-    platform.starts_with("mt") || soc_model.to_ascii_uppercase().contains("MT")
+    platform.to_ascii_lowercase().starts_with("mt")
+        || soc_model.to_ascii_uppercase().contains("MT")
 }
 
 #[cfg(test)]
@@ -194,7 +195,7 @@ pub fn wait_for_root(session: &RootSession, deadline_secs: u64) -> Result<(), St
                 .shell(&format!("cat {}", out_file()))
                 .unwrap_or_default();
             last_out = out.clone();
-            if out.contains("uid=0(root)") {
+            if out.contains("uid=0(root)") && out.contains(&probe) {
                 return Ok(());
             }
         }
@@ -216,10 +217,14 @@ impl RootSession {
     }
 
     /// Run a single command through the root channel and return its stdout.
+    /// Appends a unique EOF sentinel so we never read a partially written
+    /// output file while the command is still running.
     pub fn exec(&self, cmd: &str) -> Result<String, String> {
         self.adb.shell(&format!("rm -f {}", out_file()))?;
+        let sentinel = format!("__HONOR_EOF_{}__", rand_suffix());
+        let wrapped = format!("{cmd}\necho {sentinel}");
         let b64 =
-            base64::Engine::encode(&base64::engine::general_purpose::STANDARD, cmd.as_bytes());
+            base64::Engine::encode(&base64::engine::general_purpose::STANDARD, wrapped.as_bytes());
         self.adb
             .shell(&format!("echo {b64} | base64 -d > {}", cmd_file()))?;
         for _ in 0..60 {
@@ -229,7 +234,10 @@ impl RootSession {
                 .unwrap_or_default();
             if ls.trim() == out_file() {
                 let out = self.adb.shell(&format!("cat {}", out_file()))?;
-                return Ok(out.replace("\r\n", "\n").trim_end().to_string());
+                let normalized = out.replace("\r\n", "\n");
+                if let Some(pos) = normalized.rfind(&sentinel) {
+                    return Ok(normalized[..pos].trim_end().to_string());
+                }
             }
             thread::sleep(Duration::from_secs(1));
         }
@@ -243,11 +251,14 @@ impl RootSession {
     }
 }
 
-fn rand_suffix() -> u32 {
+fn rand_suffix() -> u64 {
+    use std::sync::atomic::{AtomicU64, Ordering};
     use std::time::{SystemTime, UNIX_EPOCH};
+    static COUNTER: AtomicU64 = AtomicU64::new(1);
     let n = SystemTime::now()
         .duration_since(UNIX_EPOCH)
-        .map(|d| d.subsec_nanos())
+        .map(|d| d.subsec_nanos() as u64)
         .unwrap_or(0);
-    n % 1_000_000
+    let c = COUNTER.fetch_add(1, Ordering::Relaxed);
+    (n % 1_000_000) * 1000 + (c % 1000)
 }

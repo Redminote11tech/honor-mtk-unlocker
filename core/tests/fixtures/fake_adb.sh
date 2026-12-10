@@ -16,6 +16,9 @@ out_file() {
 }
 
 case "${1:-}" in
+  start-server)
+    exit 0
+    ;;
   devices)
     printf 'List of devices attached\n%s\tdevice\n' "$SERIAL"
     exit 0

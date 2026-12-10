@@ -155,7 +155,7 @@ pub fn make_support_pack(
     if let Some(sess) = session {
         for name in ["lk_a", "lk_b"] {
             match crate::partition::resolve_by_name(sess, name) {
-                Ok(path) => match crate::partition::read_partition(sess, &path, 4) {
+                Ok(path) => match crate::partition::read_partition(sess, &path, unlock::LK_MAX_MB) {
                     Ok(data) => {
                         let fname = format!("{name}.bin");
                         let dest = dir.join(&fname);
@@ -350,11 +350,7 @@ impl Server {
                         info.flash_locked.as_deref().map(|v| v.trim() == "0");
                     info.root_present = match &self.session {
                         Some(s) => s.is_root(),
-                        None => self
-                            .adb
-                            .shell("id")
-                            .map(|o| o.contains("uid=0(root)"))
-                            .unwrap_or(false),
+                        None => false,
                     };
                     make_response(id, true, Some(serde_json::to_value(&info).unwrap()), None)
                 }
@@ -380,17 +376,22 @@ impl Server {
         }
     }
 
-    fn cmd_fetch_adb(&self, id: u64) -> Value {
+    fn cmd_fetch_adb(&mut self, id: u64) -> Value {
         match crate::adb::fetch_platform_tools() {
-            Ok(dir) => make_response(
-                id,
-                true,
-                Some(json!({
-                    "dir": dir.display().to_string(),
-                    "adb": crate::adb::default_adb_bin().display().to_string(),
-                })),
-                None,
-            ),
+            Ok(dir) => {
+                // Refresh our Adb handle so subsequent commands use the newly
+                // downloaded binary immediately without needing a restart.
+                self.adb = Adb::default();
+                make_response(
+                    id,
+                    true,
+                    Some(json!({
+                        "dir": dir.display().to_string(),
+                        "adb": self.adb.bin.display().to_string(),
+                    })),
+                    None,
+                )
+            }
             Err(e) => make_response(id, false, None, Some(e)),
         }
     }
@@ -539,181 +540,42 @@ impl Server {
     /// writes a PR template. Used to contribute a new device fingerprint.
     /// Never writes to the device.
     fn cmd_dump_support(&self, id: u64, root_error: String) -> Value {
-        let serial = match self.adb.single_device() {
-            Ok(s) => s,
-            Err(e) => return make_response(id, false, None, Some(e)),
-        };
-        let info = match collect_device_info(&self.adb, &serial) {
-            Ok(i) => i,
-            Err(e) => return make_response(id, false, None, Some(e)),
-        };
-        if !info.is_mtk {
-            return make_response(
+        match make_support_pack(&self.adb, self.session.as_ref(), &self.outdir, &root_error) {
+            Ok(res) => make_response(
                 id,
-                false,
+                true,
+                Some(json!({
+                    "serial": res.serial,
+                    "model": res.model,
+                    "dir": res.dir.display().to_string(),
+                    "manifest": res.manifest.display().to_string(),
+                    "template": res.template.display().to_string(),
+                    "pr_template": res.pr_template,
+                    "files": serde_json::to_value(&res.files).unwrap_or(Value::Null),
+                    "failures": serde_json::to_value(&res.failures).unwrap_or(Value::Null),
+                    "notes": serde_json::to_value(&res.notes).unwrap_or(Value::Null),
+                    "root_status": res.root_status,
+                })),
                 None,
-                Some("Snapdragon / non-MediaTek device detected; support packs are only available for MTK devices".to_string()),
-            );
+            ),
+            Err(e) => make_response(id, false, None, Some(e)),
         }
+    }
 
-        let dir = self.outdir.join(format!("support-pack-{serial}"));
-        if let Err(e) = std::fs::create_dir_all(&dir) {
-            return make_response(
-                id,
-                false,
-                None,
-                Some(format!("cannot create support pack dir: {e}")),
-            );
-        }
-
-        let mut files: Vec<DumpFileEntry> = Vec::new();
-        let mut failures: Vec<serde_json::Value> = Vec::new();
-        let mut notes = Vec::new();
-
-        let session = self.session.as_ref();
-        if session.is_none() && root_error.is_empty() {
-            notes.push("no temp root session; LK partitions were not readable".to_string());
-        }
-        if !root_error.is_empty() {
-            notes.push(format!("temp root failed during this run: {root_error}"));
-        }
-
-        if let Some(sess) = session {
-            for name in ["lk_a", "lk_b"] {
-                match crate::partition::resolve_by_name(sess, name) {
-                    Ok(path) => match crate::partition::read_partition(sess, &path, 4) {
-                        Ok(data) => {
-                            let fname = format!("{name}.bin");
-                            let dest = dir.join(&fname);
-                            if let Err(e) = std::fs::write(&dest, &data) {
-                                failures.push(json!({"name": name, "error":
-                                    format!("save failed: {e}")}));
-                                continue;
-                            }
-                            files.push(DumpFileEntry {
-                                name: name.to_string(),
-                                size: data.len(),
-                                sha256: lk::sha256(&data),
-                                saved_as: dest.display().to_string(),
-                            });
-                        }
-                        Err(e) => failures.push(json!({"name": name, "error": e})),
-                    },
-                    Err(e) => failures.push(json!({"name": name, "error": e})),
-                }
+    fn emit_progress(e: unlock::ProgressEvent) {
+        let ev = match e {
+            unlock::ProgressEvent::Stage { stage, message } => {
+                json!({"event": "progress", "stage": stage, "message": message})
             }
-        }
-
-        let identity = DeviceIdentity {
-            model: info.model.clone(),
-            product: info.product.clone(),
-            platform: info.platform.clone(),
-            soc_model: info.soc_model.clone(),
-            sdk: info.sdk.clone(),
-            build_display_id: self.adb.getprop("ro.build.display.id").unwrap_or_default(),
-            build_incremental: self
-                .adb
-                .getprop("ro.build.version.incremental")
-                .unwrap_or_default(),
-            kernel_version: self.adb.getprop("ro.kernel.version").unwrap_or_default(),
-            slot: info.slot.clone(),
-            serial: serial.clone(),
+            unlock::ProgressEvent::Log { level, message } => {
+                json!({"event": "log", "level": level, "message": message})
+            }
         };
-
-        let pr_template = format!(
-            "## Device support request\n\n\
-             Model: {model}\n\
-             Product: {product}\n\
-             SoC: {platform} / {soc}\n\
-             Build: {build}\n\
-             Incremental: {incr}\n\
-             Kernel: {kernel}\n\
-             SDK: {sdk}\n\
-             Slot: {slot}\n\n\
-             LK dumps:\n\
-             - {lk_a} (sha256 {sha_a})\n\
-             - {lk_b} (sha256 {sha_b})\n\n\
-             These are the stock LK images. A contributor can add a fingerprint to \
-             `core/src/lk.rs` (all_recipes) from them.",
-            model = identity.model,
-            product = identity.product,
-            platform = identity.platform,
-            soc = identity.soc_model,
-            build = identity.build_display_id,
-            incr = identity.build_incremental,
-            kernel = identity.kernel_version,
-            sdk = identity.sdk,
-            slot = identity.slot,
-            lk_a = files
-                .iter()
-                .find(|f| f.name == "lk_a")
-                .map(|f| f.saved_as.clone())
-                .unwrap_or_default(),
-            sha_a = files
-                .iter()
-                .find(|f| f.name == "lk_a")
-                .map(|f| f.sha256.clone())
-                .unwrap_or_default(),
-            lk_b = files
-                .iter()
-                .find(|f| f.name == "lk_b")
-                .map(|f| f.saved_as.clone())
-                .unwrap_or_default(),
-            sha_b = files
-                .iter()
-                .find(|f| f.name == "lk_b")
-                .map(|f| f.sha256.clone())
-                .unwrap_or_default(),
-        );
-
-        let manifest = SupportManifest {
-            app_version: env!("CARGO_PKG_VERSION").to_string(),
-            created_at: now_iso8601(),
-            device: identity,
-            root_status: if root_error.is_empty() {
-                if session.is_some() {
-                    "rooted".to_string()
-                } else {
-                    "not_attempted".to_string()
-                }
-            } else {
-                format!("failed: {root_error}")
-            },
-            files,
-            failures,
-            notes,
-            pr_template: pr_template.clone(),
-        };
-
-        let manifest_path = dir.join("manifest.json");
-        if let Err(e) = std::fs::write(
-            &manifest_path,
-            serde_json::to_string_pretty(&manifest).unwrap(),
-        ) {
-            return make_response(id, false, None, Some(format!("cannot write manifest: {e}")));
+        if let Ok(s) = serde_json::to_string(&ev) {
+            let mut stdout = std::io::stdout().lock();
+            let _ = writeln!(stdout, "{s}");
+            let _ = stdout.flush();
         }
-        let template_path = dir.join("PR_TEMPLATE.md");
-        if let Err(e) = std::fs::write(&template_path, &pr_template) {
-            return make_response(id, false, None, Some(format!("cannot write template: {e}")));
-        }
-
-        make_response(
-            id,
-            true,
-            Some(json!({
-                "serial": serial,
-                "model": info.model,
-                "dir": dir.display().to_string(),
-                "manifest": manifest_path.display().to_string(),
-                "template": template_path.display().to_string(),
-                "pr_template": pr_template,
-                "files": serde_json::to_value(&manifest.files).unwrap(),
-                "failures": serde_json::to_value(&manifest.failures).unwrap(),
-                "notes": serde_json::to_value(&manifest.notes).unwrap(),
-                "root_status": manifest.root_status,
-            })),
-            None,
-        )
     }
 
     fn cmd_unlock_plan(&self, id: u64) -> Value {
@@ -721,8 +583,7 @@ impl Server {
             Ok(s) => s,
             Err(e) => return make_response(id, false, None, Some(e)),
         };
-        let noop = |_e: unlock::ProgressEvent| {};
-        match unlock::plan(session, &self.outdir, &noop) {
+        match unlock::plan(session, &self.outdir, &Self::emit_progress) {
             Ok(plan) => make_response(id, true, Some(serde_json::to_value(&plan).unwrap()), None),
             Err(e) => make_response(id, false, None, Some(e)),
         }
@@ -733,8 +594,7 @@ impl Server {
             Ok(s) => s,
             Err(e) => return make_response(id, false, None, Some(e)),
         };
-        let noop = |_e: unlock::ProgressEvent| {};
-        match unlock::execute(session, &out, &noop) {
+        match unlock::execute(session, &out, &Self::emit_progress) {
             Ok(report) => {
                 make_response(id, true, Some(serde_json::to_value(&report).unwrap()), None)
             }
@@ -762,7 +622,14 @@ pub fn serve(outdir: PathBuf) -> Result<(), String> {
         }
         let req: Request = match serde_json::from_str(&line) {
             Ok(r) => r,
-            Err(_) => continue,
+            Err(e) => {
+                let err_resp = make_response(0, false, None, Some(format!("invalid JSON: {e}")));
+                if let Ok(s) = serde_json::to_string(&err_resp) {
+                    let _ = writeln!(stdout, "{s}");
+                    stdout.flush().ok();
+                }
+                continue;
+            }
         };
         let resp = server.handle(&req);
         let s = serde_json::to_string(&resp).unwrap();

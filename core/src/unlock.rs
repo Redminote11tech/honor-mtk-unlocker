@@ -14,6 +14,8 @@ use std::path::Path;
 
 pub const LK_A_NAME: &str = "lk_a";
 pub const LK_B_NAME: &str = "lk_b";
+/// Maximum LK partition size in MiB (LDY-AN00 is ~7.6 MiB).
+pub const LK_MAX_MB: u64 = 16;
 
 #[derive(Debug, Clone)]
 pub enum ProgressEvent {
@@ -103,31 +105,9 @@ fn read_opt(
     }
 }
 
-/// Read-only analysis. Never writes. Returns a plan describing exactly what an
-/// unlock would do.
-pub fn plan(
-    session: &RootSession,
-    _outdir: &Path,
-    progress: &ProgressFn,
-) -> Result<UnlockPlan, String> {
-    progress(ProgressEvent::Stage {
-        stage: "analyze".into(),
-        message: "Reading LK slots (read-only)".into(),
-    });
-
-    let (lk_a, lk_b) = match (
-        read_opt(session, LK_A_NAME, 4)?,
-        read_opt(session, LK_B_NAME, 4)?,
-    ) {
-        (Some(a), Some(b)) => (a, b),
-        _ => {
-            return Err(
-                "could not locate both lk_a and lk_b partitions; cannot plan unlock".to_string(),
-            );
-        }
-    };
-    let lk_a_plan = lk_plan(&lk_a.1);
-    let lk_b_plan = lk_plan(&lk_b.1);
+fn build_plan(lk_a_data: &[u8], lk_b_data: &[u8]) -> UnlockPlan {
+    let lk_a_plan = lk_plan(lk_a_data);
+    let lk_b_plan = lk_plan(lk_b_data);
 
     let mut steps = Vec::new();
     let warnings = Vec::new();
@@ -160,14 +140,40 @@ pub fn plan(
     }
 
     let proceed = why_not.is_empty();
-    Ok(UnlockPlan {
+    UnlockPlan {
         lk_a: lk_a_plan,
         lk_b: lk_b_plan,
         steps,
         warnings,
         proceed,
         why_not,
-    })
+    }
+}
+
+/// Read-only analysis. Never writes. Returns a plan describing exactly what an
+/// unlock would do.
+pub fn plan(
+    session: &RootSession,
+    _outdir: &Path,
+    progress: &ProgressFn,
+) -> Result<UnlockPlan, String> {
+    progress(ProgressEvent::Stage {
+        stage: "analyze".into(),
+        message: "Reading LK slots (read-only)".into(),
+    });
+
+    let (lk_a, lk_b) = match (
+        read_opt(session, LK_A_NAME, LK_MAX_MB)?,
+        read_opt(session, LK_B_NAME, LK_MAX_MB)?,
+    ) {
+        (Some(a), Some(b)) => (a, b),
+        _ => {
+            return Err(
+                "could not locate both lk_a and lk_b partitions; cannot plan unlock".to_string(),
+            );
+        }
+    };
+    Ok(build_plan(&lk_a.1, &lk_b.1))
 }
 
 fn save(outdir: &Path, name: &str, data: &[u8]) -> Result<String, String> {
@@ -177,13 +183,29 @@ fn save(outdir: &Path, name: &str, data: &[u8]) -> Result<String, String> {
     Ok(path.display().to_string())
 }
 
-/// Execute the unlock. Re-validates everything immediately before each write.
+/// Execute the unlock. Reads both LK slots once, validates the plan, backs up
+/// both originals, then patches, writes, and verifies each slot by readback.
 pub fn execute(
     session: &RootSession,
     outdir: &Path,
     progress: &ProgressFn,
 ) -> Result<UnlockReport, String> {
-    let p = plan(session, outdir, progress)?;
+    progress(ProgressEvent::Stage {
+        stage: "analyze".into(),
+        message: "Reading LK slots for backup and verification".into(),
+    });
+    let (lk_a, lk_b) = match (
+        read_opt(session, LK_A_NAME, LK_MAX_MB)?,
+        read_opt(session, LK_B_NAME, LK_MAX_MB)?,
+    ) {
+        (Some(a), Some(b)) => (a, b),
+        _ => {
+            return Err(
+                "could not locate both lk_a and lk_b partitions; cannot execute unlock".to_string(),
+            );
+        }
+    };
+    let p = build_plan(&lk_a.1, &lk_b.1);
     if !p.proceed {
         return Err(format!(
             "unlock plan cannot proceed: {}",
@@ -195,8 +217,7 @@ pub fn execute(
     let mut writes = Vec::new();
     let mut notes = Vec::new();
 
-    for (name, slot) in [("lk_a", LK_A_NAME), ("lk_b", LK_B_NAME)] {
-        let (path, data) = read_opt(session, slot, 4)?.ok_or("LK slot disappeared")?;
+    for (name, (path, data)) in [("lk_a", lk_a), ("lk_b", lk_b)] {
         backups.push(save(outdir, &format!("{name}-original.bin"), &data)?);
 
         let lk_plan = lk_plan(&data);
@@ -242,7 +263,14 @@ pub fn execute(
 
         partition::write_bytes(session, &path, &write_data)?;
         writes.push(name.into());
-        let ok = partition::verify_readback(session, &path, &sha256_after, 1024)?;
+
+        progress(ProgressEvent::Stage {
+            stage: format!("verify-{name}"),
+            message: format!("Verifying {name} readback"),
+        });
+        let readback_blocks =
+            (write_data.len() as u64 + partition::BLOCK_SIZE - 1) / partition::BLOCK_SIZE;
+        let ok = partition::verify_readback(session, &path, &sha256_after, readback_blocks)?;
         if !ok {
             return Err(format!(
                 "{name} readback mismatch after write, restore backups"

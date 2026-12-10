@@ -26,7 +26,8 @@ COMMANDS:
   parse-lk <file>              parse an LK image, print container + identity
   patch-lk <file> [--variant auto|71|9|ldy] [--out OUT]
                                patch an LK image (default --out <file>.patched)
-  support-pack [--out DIR]       dump LK slots + device identity for a PR
+  support-pack [--out DIR]     dump LK slots + device identity for a PR
+  fetch-adb                    download Google platform-tools (adb) next to tool
   serve [--out DIR]            JSON-line server (used by the Flutter UI)
 ";
 
@@ -74,8 +75,7 @@ fn outdir(args: &[String]) -> PathBuf {
 }
 
 /// Bring up a fresh DFRoot session for a device command. The APK path comes
-/// from `--apk` if present, else `HONOR_DFROOT_APK`, else `DFRoot.apk` in
-/// the current directory.
+/// from `--apk` if present, else `HONOR_DFROOT_APK`, else `vendor/DFRoot.apk`.
 fn rooted(args: &[String]) -> Result<RootSession, String> {
     let adb = Adb::default();
     let serial = adb.single_device()?;
@@ -98,7 +98,7 @@ fn cmd_check() -> Result<(), String> {
         if info.supported {
             "(supported)"
         } else {
-            "(NOT a known Honor 90 Lite)"
+            "(unsupported model)"
         }
     );
     println!("product:     {}", info.product);
@@ -117,7 +117,7 @@ fn cmd_check() -> Result<(), String> {
 }
 
 fn cmd_root(args: &[String]) -> Result<(), String> {
-    let apk = args.first().ok_or("usage: honor_tool root <DFRoot.apk>")?;
+    let apk = args.first().ok_or("usage: honor_mtk_unlocker root <DFRoot.apk>")?;
     let adb = Adb::default();
     let serial = adb.single_device()?;
     println!("[*] bringing up DFRoot (tap LAUNCH ROOT on the phone)…");
@@ -210,7 +210,7 @@ fn cmd_unlock(args: &[String]) -> Result<(), String> {
 }
 
 fn cmd_parse_lk(args: &[String]) -> Result<(), String> {
-    let file = args.first().ok_or("usage: honor_tool parse-lk <file>")?;
+    let file = args.first().ok_or("usage: honor_mtk_unlocker parse-lk <file>")?;
     let data = std::fs::read(file).map_err(|e| e.to_string())?;
     let h = lk::parse_header(&data)?;
     println!("file:     {file}");
@@ -225,7 +225,7 @@ fn cmd_parse_lk(args: &[String]) -> Result<(), String> {
 fn cmd_patch_lk(args: &[String]) -> Result<(), String> {
     let file = args
         .first()
-        .ok_or("usage: honor_tool patch-lk <file> [--variant auto|71|9] [--out OUT]")?;
+        .ok_or("usage: honor_mtk_unlocker patch-lk <file> [--variant auto|71|9|ldy] [--out OUT]")?;
     let data = std::fs::read(file).map_err(|e| e.to_string())?;
     let variant = opt(args, "--variant").unwrap_or("auto");
     let outcome = match variant {

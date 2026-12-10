@@ -92,7 +92,7 @@ pub fn read_blocks(session: &RootSession, path: &str, blocks: u64) -> Result<Vec
         let take_blocks = (take + BLOCK_SIZE - 1) / BLOCK_SIZE;
         let cmd = format!(
             "dd if={path} bs={BLOCK_SIZE} skip={skip_blocks} count={take_blocks} \
-             2>/dev/null | base64 -w0"
+             2>/dev/null | base64"
         );
         let b64 = session.exec(&cmd)?;
         let b64 = b64.split_whitespace().collect::<Vec<_>>().join("");
@@ -144,24 +144,30 @@ pub fn read_partition(session: &RootSession, path: &str, max_mb: u64) -> Result<
     read_blocks(session, path, blocks)
 }
 
-/// Write bytes to a block device through the root channel, in bounded chunks.
+/// Write bytes to a block device through the root channel, in bounded chunks
+/// using `dd seek=... conv=notrunc` so writes land at the exact block offset
+/// on real `/dev/block/*` devices (unlike `>>`, which seeks to EOF on block
+/// devices).
 pub fn write_bytes(session: &RootSession, path: &str, data: &[u8]) -> Result<(), String> {
     let mut offset: usize = 0;
     while offset < data.len() {
         let end = (offset + CHUNK_BYTES as usize).min(data.len());
         let chunk = &data[offset..end];
         let b64 = base64::engine::general_purpose::STANDARD.encode(chunk);
-        let redirect = if offset == 0 { ">" } else { ">>" };
-        let marker = if offset == 0 { "WROTE" } else { "APPENDED" };
-        let cmd = format!("printf '%s' '{b64}' | base64 -d {redirect} {path} && echo {marker}");
+        let seek_blocks = (offset as u64) / BLOCK_SIZE;
+        let marker = format!("WROTE_{seek_blocks}");
+        let cmd = format!(
+            "printf '%s' '{b64}' | base64 -d | dd of={path} bs={BLOCK_SIZE} seek={seek_blocks} conv=notrunc 2>/dev/null && echo {marker}"
+        );
         let out = session.exec(&cmd)?;
-        if !out.contains(marker) {
+        if !out.contains(&marker) {
             return Err(format!(
                 "write to {path} at 0x{offset:x} did not confirm ({marker}; out: {out})"
             ));
         }
         offset = end;
     }
+    let _ = session.exec("sync");
     Ok(())
 }
 

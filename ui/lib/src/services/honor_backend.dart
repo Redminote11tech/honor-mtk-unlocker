@@ -21,34 +21,64 @@ class HonorBackend {
 
   Stream<BackendEvent> get events => _events.stream;
 
+  bool _isSamePath(String a, String b) {
+    try {
+      final ra = File(a).resolveSymbolicLinksSync();
+      final rb = File(b).resolveSymbolicLinksSync();
+      return Platform.isWindows
+          ? ra.toLowerCase() == rb.toLowerCase()
+          : ra == rb;
+    } catch (_) {
+      return Platform.isWindows
+          ? a.toLowerCase() == b.toLowerCase()
+          : a == b;
+    }
+  }
+
   String _resolveBinary() {
     final env = Platform.environment['HONOR_MTK_UNLOCKER_BIN'];
     if (env != null && env.isNotEmpty) return env;
     // Next to our own executable first (bundled install).
+    // Prefer the dedicated sidecar name (`honor_mtk_core`) and never resolve
+    // to our own Flutter executable (which would cause a self-spawn loop).
     try {
       final own = Platform.resolvedExecutable;
       if (own.isNotEmpty) {
         final dir = File(own).parent.path;
-        final name = Platform.isWindows
-            ? 'honor_mtk_unlocker.exe'
-            : 'honor_mtk_unlocker';
-        final candidate = '$dir${Platform.pathSeparator}$name';
-        if (File(candidate).existsSync()) return candidate;
+        final names = Platform.isWindows
+            ? ['honor_mtk_core.exe', 'honor_mtk_unlocker.exe']
+            : ['honor_mtk_core', 'honor_mtk_unlocker'];
+        for (final name in names) {
+          final candidate = '$dir${Platform.pathSeparator}$name';
+          if (File(candidate).existsSync() && !_isSamePath(candidate, own)) {
+            return candidate;
+          }
+        }
       }
     } catch (_) {}
     final rel = Platform.isWindows
         ? '..\\core\\target\\release\\honor_mtk_unlocker.exe'
         : '../core/target/release/honor_mtk_unlocker';
     if (File(rel).existsSync()) return rel;
-    return Platform.isWindows ? 'honor_mtk_unlocker.exe' : 'honor_mtk_unlocker';
+    return Platform.isWindows ? 'honor_mtk_core.exe' : 'honor_mtk_unlocker';
   }
+
   Future<void> start({required String outDir}) async {
+    _proc?.kill();
+    _proc = null;
+    _closed = false;
     final bin = _resolveBinary();
     _proc = await Process.start(bin, ['serve', '--out', outDir]);
 
-    _proc!.stdout.transform(utf8.decoder).transform(const LineSplitter()).listen(_onLine);
-    _proc!.stderr.transform(utf8.decoder).transform(const LineSplitter()).listen((l) {
-      if (l.trim().isNotEmpty) {
+    _proc!.stdout
+        .transform(utf8.decoder)
+        .transform(const LineSplitter())
+        .listen(_onLine);
+    _proc!.stderr
+        .transform(utf8.decoder)
+        .transform(const LineSplitter())
+        .listen((l) {
+      if (l.trim().isNotEmpty && !_events.isClosed) {
         _events.add(BackendEvent('log', {'level': 'stderr', 'message': l}));
       }
     });
@@ -70,8 +100,10 @@ class HonorBackend {
       return;
     }
     if (msg.containsKey('event')) {
-      final kind = msg['event'] as String;
-      _events.add(BackendEvent(kind, msg));
+      if (!_events.isClosed) {
+        final kind = msg['event'] as String;
+        _events.add(BackendEvent(kind, msg));
+      }
       return;
     }
     final id = msg['id'] as int?;
@@ -85,7 +117,8 @@ class HonorBackend {
     }
   }
 
-  Future<Map<String, dynamic>> call(String cmd, [Map<String, dynamic> args = const {}]) async {
+  Future<Map<String, dynamic>> call(String cmd,
+      [Map<String, dynamic> args = const {}]) async {
     if (_closed || _proc == null) {
       throw StateError('backend not running');
     }
@@ -93,7 +126,14 @@ class HonorBackend {
     final c = Completer<Map<String, dynamic>>();
     _pending[id] = c;
     _proc!.stdin.writeln(jsonEncode({'id': id, 'cmd': cmd, 'args': args}));
-    return c.future.timeout(const Duration(minutes: 10));
+    await _proc!.stdin.flush();
+    return c.future.timeout(
+      const Duration(minutes: 10),
+      onTimeout: () {
+        _pending.remove(id);
+        throw TimeoutException('backend call "$cmd" timed out');
+      },
+    );
   }
 
   Future<void> stop() async {

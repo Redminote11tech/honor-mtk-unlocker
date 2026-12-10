@@ -4,45 +4,101 @@
 //! `PATH`. Everything is process-spawned, so the host never needs anything but
 //! a stock adb from platform-tools.
 
-use std::path::PathBuf;
-use std::process::Command;
+use std::path::{Path, PathBuf};
+use std::process::{Command, Stdio};
+
+#[cfg(windows)]
+use std::os::windows::process::CommandExt;
+
+#[cfg(windows)]
+const CREATE_NO_WINDOW: u32 = 0x0800_0000;
 
 #[derive(Debug, Clone)]
 pub struct Adb {
     pub bin: PathBuf,
 }
 
+fn adb_filename() -> &'static str {
+    if cfg!(windows) {
+        "adb.exe"
+    } else {
+        "adb"
+    }
+}
+
+/// Writable per-user fallback directory for downloaded platform-tools.
+fn user_tools_dir() -> Option<PathBuf> {
+    if cfg!(windows) {
+        std::env::var_os("LOCALAPPDATA")
+            .or_else(|| std::env::var_os("USERPROFILE"))
+            .map(|p| PathBuf::from(p).join("honor-mtk-unlocker"))
+    } else {
+        std::env::var_os("XDG_DATA_HOME")
+            .map(PathBuf::from)
+            .or_else(|| {
+                std::env::var_os("HOME").map(|h| PathBuf::from(h).join(".local").join("share"))
+            })
+            .map(|p| p.join("honor-mtk-unlocker"))
+    }
+}
+
+fn dir_is_writable(dir: &Path) -> bool {
+    let probe = dir.join(".honor_write_test");
+    if std::fs::write(&probe, b"ok").is_ok() {
+        let _ = std::fs::remove_file(&probe);
+        true
+    } else {
+        false
+    }
+}
+
 pub fn default_adb_bin() -> PathBuf {
     if let Ok(v) = std::env::var("ADB") {
-        if !v.trim().is_empty() {
-            return PathBuf::from(v);
+        let trimmed = v.trim().trim_matches('"');
+        if !trimmed.is_empty() {
+            return PathBuf::from(trimmed);
         }
     }
+    let name = adb_filename();
     // Look for adb next to our own executable first (bundled install).
     if let Ok(exe) = std::env::current_exe() {
         if let Some(dir) = exe.parent() {
-            let candidate = if cfg!(windows) {
-                dir.join("adb.exe")
-            } else {
-                dir.join("adb")
-            };
+            let candidate = dir.join(name);
             if candidate.exists() {
                 return candidate;
             }
         }
     }
-    PathBuf::from(if cfg!(windows) { "adb.exe" } else { "adb" })
+    // Look in the per-user writable tools dir (fallback when exe dir is read-only).
+    if let Some(dir) = user_tools_dir() {
+        let candidate = dir.join(name);
+        if candidate.exists() {
+            return candidate;
+        }
+    }
+    PathBuf::from(name)
 }
 
-/// Download Google's official platform-tools and extract `adb` next to our
-/// own executable (or into the current directory as a fallback). Uses the
-/// official Google URL; adb remains Google's binary under the Android SDK
-/// license, we only fetch and place it.
+/// Download Google's official platform-tools and extract `adb` (plus required
+/// Windows DLLs) next to our own executable, or into the per-user data
+/// directory if the executable directory is read-only. Uses the official
+/// Google URL; adb remains Google's binary under the Android SDK license.
 pub fn fetch_platform_tools() -> Result<PathBuf, String> {
-    let dest_dir = std::env::current_exe()
+    let exe_dir = std::env::current_exe()
         .ok()
-        .and_then(|p| p.parent().map(|d| d.to_path_buf()))
-        .unwrap_or_else(|| std::env::current_dir().unwrap_or_else(|_| PathBuf::from(".")));
+        .and_then(|p| p.parent().map(|d| d.to_path_buf()));
+    let dest_dir = match exe_dir {
+        Some(ref d) if dir_is_writable(d) => d.clone(),
+        _ => {
+            let fallback = user_tools_dir()
+                .or_else(|| std::env::current_dir().ok())
+                .unwrap_or_else(|| PathBuf::from("."));
+            std::fs::create_dir_all(&fallback)
+                .map_err(|e| format!("cannot create {}: {e}", fallback.display()))?;
+            fallback
+        }
+    };
+
     let zip_name = if cfg!(windows) {
         "platform-tools-latest-windows.zip"
     } else if cfg!(target_os = "macos") {
@@ -64,16 +120,22 @@ pub fn fetch_platform_tools() -> Result<PathBuf, String> {
     let mut archive = zip::ZipArchive::new(reader)
         .map_err(|e| format!("failed to open platform-tools zip: {e}"))?;
 
-    let adb_name = if cfg!(windows) {
-        "platform-tools/adb.exe"
+    let wanted: &[(&str, &str)] = if cfg!(windows) {
+        &[
+            ("platform-tools/adb.exe", "adb.exe"),
+            ("platform-tools/AdbWinApi.dll", "AdbWinApi.dll"),
+            ("platform-tools/AdbWinUsbApi.dll", "AdbWinUsbApi.dll"),
+        ]
     } else {
-        "platform-tools/adb"
+        &[("platform-tools/adb", "adb")]
     };
-    let mut found = false;
+
+    let mut extracted = 0usize;
     for i in 0..archive.len() {
         let mut file = archive.by_index(i).map_err(|e| e.to_string())?;
-        if file.name().replace('\\', "/") == adb_name {
-            let target = dest_dir.join(if cfg!(windows) { "adb.exe" } else { "adb" });
+        let normalized = file.name().replace('\\', "/");
+        if let Some(&(_, out_name)) = wanted.iter().find(|&&(src, _)| src == normalized) {
+            let target = dest_dir.join(out_name);
             let mut out = std::fs::File::create(&target)
                 .map_err(|e| format!("cannot write {}: {e}", target.display()))?;
             std::io::copy(&mut file, &mut out).map_err(|e| e.to_string())?;
@@ -82,14 +144,33 @@ pub fn fetch_platform_tools() -> Result<PathBuf, String> {
                 use std::os::unix::fs::PermissionsExt;
                 let _ = std::fs::set_permissions(&target, std::fs::Permissions::from_mode(0o755));
             }
-            found = true;
-            break;
+            extracted += 1;
+            if extracted == wanted.len() {
+                break;
+            }
         }
     }
-    if !found {
-        return Err(format!("adb not found inside {zip_name}"));
+    if extracted < wanted.len() {
+        return Err(format!(
+            "incomplete platform-tools extraction from {zip_name} ({extracted}/{} files found)",
+            wanted.len()
+        ));
     }
     Ok(dest_dir)
+}
+
+fn summarize_args(args: &[&str]) -> String {
+    let parts: Vec<String> = args
+        .iter()
+        .map(|a| {
+            if a.len() > 160 {
+                format!("{}…({} bytes)", &a[..120], a.len())
+            } else {
+                (*a).to_string()
+            }
+        })
+        .collect();
+    parts.join(" ")
 }
 
 impl Adb {
@@ -101,6 +182,34 @@ impl Adb {
         Adb::new(default_adb_bin())
     }
 
+    fn command(&self) -> Command {
+        #[allow(unused_mut)]
+        let mut cmd = Command::new(&self.bin);
+        #[cfg(windows)]
+        cmd.creation_flags(CREATE_NO_WINDOW);
+        cmd
+    }
+
+    /// On Windows, if `adb.exe` auto-starts the daemon during a piped command
+    /// (`Command::output()`), the daemon can inherit stdout/stderr handles and
+    /// cause the call to hang. Starting the server explicitly with null stdio
+    /// prevents pipe inheritance.
+    #[cfg(windows)]
+    fn ensure_server_started(&self) {
+        let _ = self
+            .command()
+            .arg("start-server")
+            .stdin(Stdio::null())
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .status();
+    }
+
+    #[cfg(not(windows))]
+    fn ensure_server_started(&self) {
+        let _ = Stdio::null();
+    }
+
     fn run(&self, args: &[&str]) -> Result<String, String> {
         #[cfg(debug_assertions)]
         if let Some(a1) = args.get(1) {
@@ -108,7 +217,8 @@ impl Adb {
                 eprintln!("[adb-size] cmd len {}", a1.len());
             }
         }
-        let out = Command::new(&self.bin)
+        let out = self
+            .command()
             .args(args)
             .output()
             .map_err(|e| format!("failed to run {}: {}", self.bin.display(), e))?;
@@ -116,8 +226,11 @@ impl Adb {
             let stderr = String::from_utf8_lossy(&out.stderr).trim().to_string();
             let stdout = String::from_utf8_lossy(&out.stdout).trim().to_string();
             return Err(format!(
-                "adb {:?} failed ({}): {} {}",
-                args, out.status, stderr, stdout
+                "adb `{}` failed ({}): {} {}",
+                summarize_args(args),
+                out.status,
+                stderr,
+                stdout
             ));
         }
         Ok(String::from_utf8_lossy(&out.stdout).to_string())
@@ -128,15 +241,18 @@ impl Adb {
     }
 
     fn run_bytes(&self, args: &[&str]) -> Result<Vec<u8>, String> {
-        let out = Command::new(&self.bin)
+        let out = self
+            .command()
             .args(args)
             .output()
             .map_err(|e| format!("failed to run {}: {}", self.bin.display(), e))?;
         if !out.status.success() {
             let stderr = String::from_utf8_lossy(&out.stderr).trim().to_string();
             return Err(format!(
-                "adb {:?} failed ({}): {}",
-                args, out.status, stderr
+                "adb `{}` failed ({}): {}",
+                summarize_args(args),
+                out.status,
+                stderr
             ));
         }
         Ok(out.stdout)
@@ -144,18 +260,40 @@ impl Adb {
 
     /// Serial of the single connected device, if exactly one is present.
     pub fn single_device(&self) -> Result<String, String> {
+        self.ensure_server_started();
         let out = self.run(&["devices"])?;
         let mut serials = Vec::new();
-        for line in out.lines().skip(1) {
-            let mut it = line.split_whitespace();
+        let mut unauthorized = Vec::new();
+        let mut offline = Vec::new();
+        let mut in_list = false;
+        for line in out.lines() {
+            let trimmed = line.trim();
+            if trimmed.starts_with("List of devices attached") {
+                in_list = true;
+                continue;
+            }
+            if !in_list || trimmed.is_empty() {
+                continue;
+            }
+            let mut it = trimmed.split_whitespace();
             if let (Some(s), Some(state)) = (it.next(), it.next()) {
-                if state == "device" {
-                    serials.push(s.to_string());
+                match state {
+                    "device" => serials.push(s.to_string()),
+                    "unauthorized" => unauthorized.push(s.to_string()),
+                    "offline" => offline.push(s.to_string()),
+                    _ => {}
                 }
             }
         }
         match serials.len() {
             1 => Ok(serials.remove(0)),
+            0 if !unauthorized.is_empty() => Err(
+                "device connected but unauthorized; unlock your phone screen and tap 'Allow USB debugging'"
+                    .to_string(),
+            ),
+            0 if !offline.is_empty() => Err(
+                "device is offline in adb; unplug and replug the USB cable".to_string(),
+            ),
             0 => Err("no device in adb mode; plug in and enable USB debugging".to_string()),
             n => Err(format!(
                 "multiple devices connected ({n}); connect exactly one"

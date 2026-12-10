@@ -28,6 +28,7 @@ class WizardScreen extends StatefulWidget {
 class _WizardScreenState extends State<WizardScreen>
     with SingleTickerProviderStateMixin {
   final _backend = HonorBackend();
+  StreamSubscription<BackendEvent>? _eventSub;
   late final AnimationController _pulse;
 
   bool _backendReady = false;
@@ -42,17 +43,45 @@ class _WizardScreenState extends State<WizardScreen>
   Map<String, dynamic>? _report;
   final List<_StepState> _steps = [];
 
+  String _resolveDefaultApk() {
+    final env = Platform.environment['HONOR_DFROOT_APK'];
+    if (env != null && env.isNotEmpty) return env;
+    try {
+      final own = Platform.resolvedExecutable;
+      if (own.isNotEmpty) {
+        final dir = File(own).parent.path;
+        final beside = '$dir${Platform.pathSeparator}DFRoot.apk';
+        if (File(beside).existsSync()) return beside;
+      }
+    } catch (_) {}
+    final sep = Platform.pathSeparator;
+    if (File('vendor${sep}DFRoot.apk').existsSync()) {
+      return 'vendor${sep}DFRoot.apk';
+    }
+    if (File('DFRoot.apk').existsSync()) return 'DFRoot.apk';
+    return 'vendor${sep}DFRoot.apk';
+  }
+
   @override
   void initState() {
     super.initState();
     final home = Platform.environment['HOME'] ??
         Platform.environment['USERPROFILE'] ??
         '.';
-    _outDir = '$home/honor-mtk-unlocker-output';
-    _apkPath = Platform.environment['HONOR_DFROOT_APK'] ?? 'vendor/DFRoot.apk';
+    _outDir = '$home${Platform.pathSeparator}honor-mtk-unlocker-output';
+    _apkPath = _resolveDefaultApk();
     _pulse = AnimationController(
         vsync: this, duration: const Duration(milliseconds: 1100))
       ..repeat(reverse: true);
+    _eventSub = _backend.events.listen((ev) {
+      if (!mounted) return;
+      if (ev.kind == 'progress') {
+        final msg = ev.data['message'] as String?;
+        if (msg != null && msg.isNotEmpty) {
+          setState(() => _phaseLabel = msg);
+        }
+      }
+    });
     _bootBackend();
     Timer(const Duration(milliseconds: 3200), () {
       if (mounted) setState(() => _phase = true);
@@ -64,11 +93,10 @@ class _WizardScreenState extends State<WizardScreen>
       await _backend.start(outDir: _outDir);
       await _backend.call('ping');
       if (mounted) setState(() => _backendReady = true);
-    } catch (_) {
+    } catch (e) {
       if (mounted) {
         setState(() {
-          _error = 'Could not start the Rust core (honor_mtk_unlocker). '
-              'Run it from a terminal to see the error.';
+          _error = 'Could not start the Rust core: $e';
           _phase = true;
         });
       }
@@ -77,6 +105,7 @@ class _WizardScreenState extends State<WizardScreen>
 
   @override
   void dispose() {
+    _eventSub?.cancel();
     _pulse.dispose();
     _backend.stop();
     super.dispose();
@@ -226,14 +255,26 @@ class _WizardScreenState extends State<WizardScreen>
     _begin('device', 'Device', 'Verifying device connection…');
     while (true) {
       DeviceInfo? info;
+      String? checkErr;
       try {
         info = DeviceInfo.fromJson(await _backend.call('check'));
-      } catch (_) {
-        info = null; // no device / adb problem
+      } catch (e) {
+        info = null;
+        checkErr = '$e';
       }
       if (info == null) {
-        await _notice(
-            title: 'Notice', body: 'Connect your honor device to continue');
+        final retry = await _notice(
+          title: 'Device not ready',
+          body: 'Connect your Honor device with USB debugging enabled to '
+              'continue.\n\nDetails: $checkErr',
+          ok: 'Retry',
+          cancel: 'Cancel',
+        );
+        if (retry != true) {
+          _fail('device', checkErr ?? 'Cancelled');
+          setState(() => _terminal = 'aborted');
+          return;
+        }
         continue;
       }
       _device = info;
@@ -276,6 +317,38 @@ class _WizardScreenState extends State<WizardScreen>
     }
   }
 
+  /// Standalone entry point for the "Create support pack (PR)" button on the
+  /// start card. Ensures backend, output dir, and error handling.
+  Future<void> _runSupportPack() async {
+    if (_running) return;
+    _running = true;
+    setState(() {
+      _steps.clear();
+      _terminal = '';
+      _error = '';
+      _report = null;
+    });
+    try {
+      _begin('output', 'Output folder', 'Verifying output folder exists…');
+      await _ensureBackend();
+      await _backend.call('ensure_outdir');
+      _done('output', _outDir);
+
+      _begin('device', 'Device', 'Verifying device connection…');
+      _device = DeviceInfo.fromJson(await _backend.call('check'));
+      _done('device', '${_device!.model} connected');
+
+      await _supportDumpPhase();
+    } catch (e) {
+      if (mounted) {
+        setState(() => _error = '$e');
+        await _notice(title: 'Error', body: '$e', ok: 'OK');
+      }
+    } finally {
+      if (mounted) setState(() => _running = false);
+    }
+  }
+
   /// Support dump for an unsupported Honor MediaTek device. Read-only on the
   /// device side; produces a manifest plus partition dumps for a GitHub issue.
   Future<void> _supportDumpPhase() async {
@@ -290,6 +363,7 @@ class _WizardScreenState extends State<WizardScreen>
     if (_terminal.isNotEmpty) return;
     _begin('dump', 'Support pack', 'Dumping LK slots…');
     final res = await _backend.call('dump_support', {'root_error': rootError});
+    _done('dump', 'Support pack saved');
     setState(() {
       _terminal = 'dumped';
       _report = res;
@@ -299,18 +373,20 @@ class _WizardScreenState extends State<WizardScreen>
   Future<void> _rootPhase() async {
     if (_terminal.isNotEmpty) return; // already stopped
     final already = _device?.rootPresent ?? false;
+    if (already) {
+      _done('dfroot', 'Root already active (uid 0)');
+      return;
+    }
 
-    if (!already) {
-      final go = await _notice(
-        title: 'Notice',
-        body: 'Attempting temp-root',
-        ok: 'OK',
-        cancel: 'Cancel',
-      );
-      if (go != true) {
-        setState(() => _terminal = 'aborted');
-        return;
-      }
+    final go = await _notice(
+      title: 'Notice',
+      body: 'Attempting temp-root',
+      ok: 'OK',
+      cancel: 'Cancel',
+    );
+    if (go != true) {
+      setState(() => _terminal = 'aborted');
+      return;
     }
 
     _begin('dfroot', 'DFRoot', 'Preparing DFRoot…');
@@ -354,7 +430,7 @@ class _WizardScreenState extends State<WizardScreen>
     _begin('dump', 'Dump', 'All checks done, dumping LK.');
     final names = ['lk_a', 'lk_b'];
     for (final name in names) {
-      await _backend.call('read_partition', {'name': name, 'max_mb': 4});
+      await _backend.call('read_partition', {'name': name, 'max_mb': 16});
     }
     _done('dump', 'LK dumped and parsed');
   }
@@ -404,14 +480,15 @@ class _WizardScreenState extends State<WizardScreen>
   }
 
   Future<void> _writePhase() async {
-    _begin('write', 'Write', 'Writing LK');
+    _begin('write', 'Write', 'Writing and verifying LK');
     final report = await _backend.call('unlock_execute');
     _report = report;
     _done('write', 'Write completed');
-    _begin('readback', 'Readback',
-        'Write has been completed, readback verification');
-    await Future.delayed(const Duration(milliseconds: 400));
-    _done('readback', 'Readback verified');
+    if (report['readback_ok'] == true) {
+      _done('readback', 'Readback verified');
+    } else {
+      _fail('readback', 'Readback verification failed');
+    }
     setState(() => _terminal = 'done');
   }
 
@@ -540,7 +617,7 @@ class _WizardScreenState extends State<WizardScreen>
               child: _steps.isEmpty && !_running
                   ? _StartCard(
                       onStart: _run,
-                      onSupportPack: _supportDumpPhase,
+                      onSupportPack: _runSupportPack,
                       onFetchAdb: _fetchAdb,
                     )
                   : ListView(
@@ -574,16 +651,6 @@ class _WizardScreenState extends State<WizardScreen>
                           )
                         else if (_terminal == 'dumped' && _report != null)
                           _SupportDumpCard(report: _report!, onRestart: _reset)
-                        else if (_terminal == 'unsupported')
-                          _TerminalCard(
-                            icon: Icons.error_outline,
-                            title: 'Unsupported firmware',
-                            message:
-                                'No changes were written. Create a support pack '
-                                'on the device tab to make a GitHub pull request; '
-                                'LK dumps are saved in $_outDir.',
-                            onRestart: _reset,
-                          )
                         else if (_error.isNotEmpty && !_running)
                           _TerminalCard(
                             icon: Icons.error_outline,
@@ -605,11 +672,9 @@ class _WizardScreenState extends State<WizardScreen>
       _steps.clear();
       _terminal = '';
       _error = '';
-
       _report = null;
       _phaseLabel = '';
     });
-    _run();
   }
 }
 
@@ -937,6 +1002,10 @@ class _NoticeDialogState extends State<_NoticeDialog> {
     if (widget.okAfterSeconds > 0) {
       _left = widget.okAfterSeconds;
       _timer = Timer.periodic(const Duration(seconds: 1), (t) {
+        if (!mounted) {
+          t.cancel();
+          return;
+        }
         if (_left <= 1) {
           t.cancel();
         }

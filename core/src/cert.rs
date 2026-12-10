@@ -116,6 +116,13 @@ impl Header {
     pub fn to_bytes(&self) -> [u8; HEADER_SIZE] {
         self.raw
     }
+
+    pub fn set_image_list_end(&mut self, val: u32) {
+        self.image_list_end = val;
+        if self.is_extended() {
+            self.raw[0x40..0x44].copy_from_slice(&val.to_le_bytes());
+        }
+    }
 }
 
 fn u32_le(b: &[u8], o: usize) -> u32 {
@@ -137,18 +144,22 @@ impl Partition {
         } else {
             0
         };
+        if contents.len() < start + HEADER_SIZE {
+            return Err("header out of bounds".into());
+        }
         let header = Header::parse(&contents[start..start + HEADER_SIZE])?;
         let header_size = header.size();
         let data_size = header.data_size() as usize;
-        let mut end = offset + header_size + data_size;
+        let mut end = offset + start + header_size + data_size;
         let alignment = header.alignment();
         if alignment > 0 && end % alignment != 0 {
             end += alignment - (end % alignment);
         }
-        if header_size + data_size > contents.len() {
+        let data_start = start + header_size;
+        if data_start + data_size > contents.len() {
             return Err("partition data out of bounds".into());
         }
-        let data = contents[header_size..header_size + data_size].to_vec();
+        let data = contents[data_start..data_start + data_size].to_vec();
         Ok(Partition {
             header,
             data,
@@ -244,16 +255,16 @@ impl Image {
         }
         let mut parts = self.partitions.clone();
         for p in parts.iter_mut() {
-            p.header.image_list_end = 0;
+            p.header.set_image_list_end(0);
             for c in p.certs.iter_mut() {
-                c.header.image_list_end = 0;
+                c.header.set_image_list_end(0);
             }
         }
         let last = parts.last_mut().unwrap();
         if let Some(last_cert) = last.certs.last_mut() {
-            last_cert.header.image_list_end = 1;
+            last_cert.header.set_image_list_end(1);
         } else {
-            last.header.image_list_end = 1;
+            last.header.set_image_list_end(1);
         }
         for p in &parts {
             out.extend_from_slice(&p.to_bytes());
@@ -368,6 +379,9 @@ fn override_hashes(cert2: &[u8]) -> Option<([u8; 32], [u8; 32])> {
         let content = der_contents(cert2)?;
         let hh_tlv = child_tlv(content, 1)?;
         let ih_tlv = child_tlv(content, 3)?;
+        if hh_tlv.len() < 35 || ih_tlv.len() < 35 {
+            return None;
+        }
         let mut hh = [0u8; 32];
         let mut ih = [0u8; 32];
         hh.copy_from_slice(&hh_tlv[3..35]);
@@ -379,6 +393,9 @@ fn override_hashes(cert2: &[u8]) -> Option<([u8; 32], [u8; 32])> {
     let tbs = der_contents(&tbs_tlv)?;
     let header_hash_tlv = child_tlv(tbs, 14)?;
     let image_hash_tlv = child_tlv(tbs, 10)?;
+    if header_hash_tlv.len() < 35 || image_hash_tlv.len() < 35 {
+        return None;
+    }
     let mut hh = [0u8; 32];
     let mut ih = [0u8; 32];
     hh.copy_from_slice(&header_hash_tlv[3..35]);
