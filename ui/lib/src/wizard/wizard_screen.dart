@@ -2,6 +2,7 @@ import 'dart:async';
 import 'dart:io';
 
 import 'package:flutter/material.dart';
+import 'package:window_manager/window_manager.dart';
 
 import '../services/honor_backend.dart';
 
@@ -519,9 +520,16 @@ class _WizardScreenState extends State<WizardScreen>
   @override
   Widget build(BuildContext context) {
     return Scaffold(
-      body: AnimatedSwitcher(
-        duration: const Duration(milliseconds: 600),
-        child: _phase ? _buildWizard(context) : _buildWelcome(context),
+      body: Column(
+        children: [
+          const _WindowTitleBar(),
+          Expanded(
+            child: AnimatedSwitcher(
+              duration: const Duration(milliseconds: 600),
+              child: _phase ? _buildWizard(context) : _buildWelcome(context),
+            ),
+          ),
+        ],
       ),
     );
   }
@@ -585,28 +593,12 @@ class _WizardScreenState extends State<WizardScreen>
   }
 
   Widget _buildWizard(BuildContext context) {
-    final scheme = Theme.of(context).colorScheme;
     return SafeArea(
       child: Padding(
-        padding: const EdgeInsets.all(20),
+        padding: const EdgeInsets.fromLTRB(20, 12, 20, 20),
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
-            Row(
-              children: [
-                Icon(Icons.lock_open_rounded, color: scheme.primary),
-                const SizedBox(width: 10),
-                Expanded(
-                  child: Text(
-                    'Honor MTK Unlocker',
-                    style: Theme.of(context).textTheme.titleLarge?.copyWith(
-                          fontWeight: FontWeight.w700,
-                        ),
-                  ),
-                ),
-              ],
-            ),
-            const SizedBox(height: 12),
             _CurrentPhaseCard(
               label: _phaseLabel,
               busy: _running,
@@ -679,6 +671,180 @@ class _WizardScreenState extends State<WizardScreen>
 }
 
 // ---------------------------------------------------------------------------
+
+class _WindowTitleBar extends StatefulWidget {
+  const _WindowTitleBar();
+
+  @override
+  State<_WindowTitleBar> createState() => _WindowTitleBarState();
+}
+
+class _WindowTitleBarState extends State<_WindowTitleBar> with WindowListener {
+  bool _maximized = false;
+
+  @override
+  void initState() {
+    super.initState();
+    windowManager.addListener(this);
+    _syncMaximized();
+  }
+
+  Future<void> _syncMaximized() async {
+    try {
+      final m = await windowManager.isMaximized();
+      if (mounted) setState(() => _maximized = m);
+    } catch (_) {}
+  }
+
+  @override
+  void dispose() {
+    windowManager.removeListener(this);
+    super.dispose();
+  }
+
+  @override
+  void onWindowMaximize() {
+    if (mounted) setState(() => _maximized = true);
+  }
+
+  @override
+  void onWindowUnmaximize() {
+    if (mounted) setState(() => _maximized = false);
+  }
+
+  Future<void> _toggleMaximize() async {
+    if (_maximized) {
+      await windowManager.unmaximize();
+    } else {
+      await windowManager.maximize();
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final scheme = Theme.of(context).colorScheme;
+    return Material(
+      color: scheme.surfaceContainerLow,
+      child: Container(
+        height: 40,
+        decoration: BoxDecoration(
+          border: Border(
+            bottom: BorderSide(
+              color: scheme.outlineVariant.withValues(alpha: 0.5),
+            ),
+          ),
+        ),
+        child: Row(
+          children: [
+            Expanded(
+              child: GestureDetector(
+                behavior: HitTestBehavior.translucent,
+                onDoubleTap: _toggleMaximize,
+                child: DragToMoveArea(
+                  child: Padding(
+                    padding: const EdgeInsets.symmetric(horizontal: 14),
+                    child: Row(
+                      children: [
+                        Icon(
+                          Icons.lock_open_rounded,
+                          size: 18,
+                          color: scheme.primary,
+                        ),
+                        const SizedBox(width: 8),
+                        Text(
+                          'Honor MTK Unlocker',
+                          style:
+                              Theme.of(context).textTheme.titleSmall?.copyWith(
+                                    fontWeight: FontWeight.w700,
+                                    color: scheme.onSurface,
+                                  ),
+                        ),
+                      ],
+                    ),
+                  ),
+                ),
+              ),
+            ),
+            _TitleBarButton(
+              tooltip: 'Minimize',
+              icon: Icons.remove_rounded,
+              onPressed: () => windowManager.minimize(),
+            ),
+            _TitleBarButton(
+              tooltip: _maximized ? 'Restore' : 'Maximize',
+              icon: _maximized
+                  ? Icons.filter_none_rounded
+                  : Icons.crop_square_rounded,
+              iconSize: 15,
+              onPressed: _toggleMaximize,
+            ),
+            _TitleBarButton(
+              tooltip: 'Close',
+              icon: Icons.close_rounded,
+              isClose: true,
+              onPressed: () => windowManager.close(),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+class _TitleBarButton extends StatefulWidget {
+  const _TitleBarButton({
+    required this.tooltip,
+    required this.icon,
+    required this.onPressed,
+    this.iconSize = 17,
+    this.isClose = false,
+  });
+
+  final String tooltip;
+  final IconData icon;
+  final VoidCallback onPressed;
+  final double iconSize;
+  final bool isClose;
+
+  @override
+  State<_TitleBarButton> createState() => _TitleBarButtonState();
+}
+
+class _TitleBarButtonState extends State<_TitleBarButton> {
+  bool _hovered = false;
+
+  @override
+  Widget build(BuildContext context) {
+    final scheme = Theme.of(context).colorScheme;
+    final bg = _hovered
+        ? (widget.isClose
+            ? scheme.error
+            : scheme.onSurface.withValues(alpha: 0.08))
+        : Colors.transparent;
+    final fg = _hovered && widget.isClose
+        ? scheme.onError
+        : scheme.onSurfaceVariant;
+    return Tooltip(
+      message: widget.tooltip,
+      waitDuration: const Duration(milliseconds: 500),
+      child: MouseRegion(
+        onEnter: (_) => setState(() => _hovered = true),
+        onExit: (_) => setState(() => _hovered = false),
+        child: GestureDetector(
+          behavior: HitTestBehavior.opaque,
+          onTap: widget.onPressed,
+          child: Container(
+            width: 44,
+            height: 40,
+            color: bg,
+            alignment: Alignment.center,
+            child: Icon(widget.icon, size: widget.iconSize, color: fg),
+          ),
+        ),
+      ),
+    );
+  }
+}
 
 class _CurrentPhaseCard extends StatelessWidget {
   const _CurrentPhaseCard(

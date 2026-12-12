@@ -2,12 +2,12 @@
 # Built and tested on CachyOS / Arch Linux (x86_64), Flutter 3.47.x.
 pkgname=honor-mtk-unlocker
 pkgver=0.1.0
-pkgrel=15
+pkgrel=16
 pkgdesc="Honor MTK Unlocker - Honor 90 Lite bootloader unlock wizard (Flutter Material 3 UI + Rust core)"
 arch=('x86_64')
 url="https://example.invalid/honor-mtk-unlocker"
 license=('MIT')
-depends=('gtk3' 'libglvnd')
+depends=('gtk3' 'libglvnd' 'android-tools')
 makedepends=('rust' 'flutter' 'cmake' 'ninja' 'clang' 'pkgconf' 'imagemagick')
 
 options=(!lto)
