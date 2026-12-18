@@ -1,8 +1,12 @@
 # Honor MTK Unlocker
 
-Open your **Honor MediaTek** device's bootloader. Fully supported on the
-**Honor 90 Lite** (MT6833), and every other Honor MTK device can produce a
-read-only support pack so new firmware can be added.
+Open your **Honor MediaTek** device's bootloader. Fully supported on:
+- **Honor 90 Lite** (`CRT-NX1` / `CRT-N31` / `HNCRT-M2`, MT6833) — MagicOS 7.1 & MagicOS 9
+- **Honor X6b** (`JDY-LX2` / `JDY-L52` / `HNJDY-M1`, MT6768) — MagicOS 10
+- **Honor Magic8 Pro Air** (`LDY-AN00` / `HNLDY-M`, MT6993) — MagicOS 10
+
+Every other Honor MediaTek device can produce a read-only support pack so new
+firmware can be added.
 
 [![License: GPL v3](https://img.shields.io/badge/License-GPLv3-blue.svg)](LICENSE)
 [![Build](https://img.shields.io/badge/build-auto-blueviolet)](https://github.com/Redminote11tech/honor-mtk-unlocker/actions)
@@ -35,7 +39,7 @@ A guided wizard:
 
 1. Welcome screen with a loading animation.
 2. Verifies the output folder, creates it in your home when missing.
-3. Verifies your phone is connected and is a supported Honor 90 Lite.
+3. Verifies your phone is connected and is a supported Honor MTK model.
 4. Checks if the bootloader is already unlocked. If yes, you are done.
 5. Checks for temporary root, and starts it via DFRoot when missing.
 6. Installs DFRoot when needed, launches it, waits for you to tap "Launch root".
@@ -74,7 +78,7 @@ makepkg -si
 Or install a release package with pacman:
 
 ```bash
-sudo pacman -U honor-mtk-unlocker-0.1.0-10-x86_64.pkg.tar.zst
+sudo pacman -U honor-mtk-unlocker-0.1.0-17-x86_64.pkg.tar.zst
 ```
 
 Launch "Honor MTK Unlocker" from your application menu.
@@ -119,29 +123,46 @@ $env:HONOR_MTK_UNLOCKER_BIN = "$PWD\..\core\target\release\honor_mtk_unlocker.ex
 flutter run -d windows
 ```
 
-adb is not bundled (Google's SDK license restricts redistribution). Run
+The Windows release zip from GitHub Actions bundles `honor_mtk_unlocker.exe`,
+`honor_mtk_core.exe`, `DFRoot.apk`, and Google's official `adb.exe` +
+`AdbWinApi.dll` + `AdbWinUsbApi.dll` so it works out of the box.
+
+If building from source without `adb` on `PATH`, run
 `honor_mtk_unlocker.exe fetch-adb` once, or click **Get adb** in the app, to
-download the official platform-tools and place `adb.exe` next to the tool.
-The tool always checks that location before falling back to PATH.
+download the official platform-tools next to the tool. The tool always checks
+its own directory before falling back to `PATH`.
 
 ## Supported firmware
 
-| Build | LK patch site | Original bytes | Replacement |
+| Device / Build | LK patch site | Original bytes | Replacement |
 |---|---|---|---|
-| MagicOS 7.1 (C431E2R2P2) | 0x403c4 | ff f7 b2 ff | 01 20 00 bf |
-| MagicOS 9 (C431E9R2P3) | 0x4acc0 | 05 46 40 b3 | 01 25 00 bf |
-| MagicOS 10 (LDY-AN00, MT6993) | 0x156a4 (8 sites) | b8 ff ff 97 | 20 00 80 52 |
+| Honor 90 Lite — MagicOS 7.1 (`C431E2R2P2`, MT6833) | `0x403c4` | `ff f7 b2 ff` | `01 20 00 bf` |
+| Honor 90 Lite — MagicOS 9 (`C431E9R2P3`, MT6833) | `0x4acc0` | `05 46 40 b3` | `01 25 00 bf` |
+| Honor X6b — MagicOS 10 (`JDY-LX2`, `10.0.0.175C636E5R2P1`, MT6768) | `0x4cd90` | `05 46 40 b3` | `01 25 00 bf` |
+| Magic8 Pro Air — MagicOS 10 (`LDY-AN00`, MT6993) | `0x156a4` (8 sites) | `b8 ff ff 97` | `20 00 80 52` |
 
-The MagicOS 7.1 and 9 patches are single-site Thumb-2 stores that force the
-cached FB unlockstate (+0x104) to 1. The MagicOS 10 (Magic8 Pro Air) recipe
-uses eight AArch64 instruction patches plus the CERT2 hash-override bypass so
-the patched container still verifies against BL2_EXT. It is validated against
-the pinned stock and patched container hashes from the upstream
-honor-ldy-an00-lk-unlock project.
+The MagicOS 7.1, 9, and Honor X6b MagicOS 10 patches are single-site Thumb-2
+patches that force the cached FB unlockstate (`+0x104`) to `1` and re-sign
+`cert2`. The Magic8 Pro Air (`LDY-AN00`) recipe uses eight AArch64 instruction
+patches plus the CERT2 hash-override bypass so the patched container still
+verifies against `BL2_EXT`. It is validated against the pinned stock and
+patched container hashes from the upstream `honor-ldy-an00-lk-unlock` project.
 
 Matching is content based. The tool scans the LK payload for known signatures,
 so builds that share the same init code are handled automatically. Unknown
 builds are refused, never guessed.
+
+## FAQ
+
+### Can I flash the patched LK via `fastboot`?
+
+**No, not while the bootloader is still locked.** On a locked Honor device,
+`fastboot flash lk_a` / `lk_b` is rejected by the locked fastboot gate itself.
+That is why this tool uses temporary root (`DFRoot`) over ADB to write the
+patched + re-signed LK directly to `/dev/block/by-name/lk_a` and `lk_b` from
+Android (alternatively, an MTK DA/BROM tool can flash it if a working DA is
+available). Once the patched LK is written and you reboot, fastboot reports
+`FB LockState: UNLOCKED` and allows flashing.
 
 ## Safety
 
