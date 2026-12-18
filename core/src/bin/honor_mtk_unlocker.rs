@@ -24,7 +24,7 @@ COMMANDS:
   unlock-plan [--out DIR]      analyze LK slots, print what unlock would do
   unlock [--out DIR]           BACKUP + PATCH + WRITE + readback verify
   parse-lk <file>              parse an LK image, print container + identity
-  patch-lk <file> [--variant auto|71|9|ldy] [--out OUT]
+  patch-lk <file> [--variant auto|71|9|ldy|jdy] [--out OUT]
                                patch an LK image (default --out <file>.patched)
   support-pack [--out DIR]     dump LK slots + device identity for a PR
   fetch-adb                    download Google platform-tools (adb) next to tool
@@ -225,7 +225,7 @@ fn cmd_parse_lk(args: &[String]) -> Result<(), String> {
 fn cmd_patch_lk(args: &[String]) -> Result<(), String> {
     let file = args
         .first()
-        .ok_or("usage: honor_mtk_unlocker patch-lk <file> [--variant auto|71|9|ldy] [--out OUT]")?;
+        .ok_or("usage: honor_mtk_unlocker patch-lk <file> [--variant auto|71|9|ldy|jdy] [--out OUT]")?;
     let data = std::fs::read(file).map_err(|e| e.to_string())?;
     let variant = opt(args, "--variant").unwrap_or("auto");
     let outcome = match variant {
@@ -233,7 +233,8 @@ fn cmd_patch_lk(args: &[String]) -> Result<(), String> {
         "71" => lk::patch(&data, FpVariant::Magicos71)?,
         "9" => lk::patch(&data, FpVariant::Magicos9)?,
         "ldy" => lk::patch(&data, FpVariant::Magicos10Ldy)?,
-        _ => return Err("--variant must be auto|71|9|ldy".into()),
+        "jdy" => lk::patch(&data, FpVariant::Magicos10Jdy)?,
+        _ => return Err("--variant must be auto|71|9|ldy|jdy".into()),
     };
     let out_path = opt(args, "--out")
         .map(PathBuf::from)

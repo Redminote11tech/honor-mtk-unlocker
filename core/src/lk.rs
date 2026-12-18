@@ -39,6 +39,12 @@ const SIG_71_PATCHED: &[u8] = &[
 const SIG_9_PATCHED: &[u8] = &[
     0xff, 0xf7, 0xae, 0xff, 0x01, 0x25, 0x00, 0xbf, 0xc4, 0xf8, 0x04, 0x51,
 ];
+const SIG_10_JDY: &[u8] = &[
+    0xff, 0xf7, 0xae, 0xff, 0x05, 0x46, 0x40, 0xb3, 0x00, 0x26, 0xc4, 0xf8, 0x04, 0x51,
+];
+const SIG_10_JDY_PATCHED: &[u8] = &[
+    0xff, 0xf7, 0xae, 0xff, 0x01, 0x25, 0x00, 0xbf, 0x00, 0x26, 0xc4, 0xf8, 0x04, 0x51,
+];
 
 /// LDY-AN00 (Magic8 Pro Air, MT6993) stock container pin, from the
 /// upstream honor-ldy-an00-lk-unlock recipe.
@@ -93,11 +99,23 @@ pub fn recipe(variant: FpVariant) -> PatchRecipe {
             signature: &[],
             sig_site_rel: 0,
         },
+        FpVariant::Magicos10Jdy => PatchRecipe {
+            variant,
+            site_offset: 0x4cd90,
+            expected_before: [0x05, 0x46, 0x40, 0xb3],
+            replace_with: [0x01, 0x25, 0x00, 0xbf],
+            signature: SIG_10_JDY,
+            sig_site_rel: 4,
+        },
     }
 }
 
-pub fn all_recipes() -> [PatchRecipe; 2] {
-    [recipe(FpVariant::Magicos71), recipe(FpVariant::Magicos9)]
+pub fn all_recipes() -> [PatchRecipe; 3] {
+    [
+        recipe(FpVariant::Magicos71),
+        recipe(FpVariant::Magicos9),
+        recipe(FpVariant::Magicos10Jdy),
+    ]
 }
 
 pub fn u32_le(b: &[u8], o: usize) -> u32 {
@@ -184,6 +202,7 @@ pub fn identify(data: &[u8]) -> LkIdentity {
         let patched_sig = match r.variant {
             FpVariant::Magicos71 => SIG_71_PATCHED,
             FpVariant::Magicos9 => SIG_9_PATCHED,
+            FpVariant::Magicos10Jdy => SIG_10_JDY_PATCHED,
             FpVariant::Magicos10Ldy => continue,
         };
         if let Some(site) = find_site(data, patched_sig, r.sig_site_rel) {
@@ -588,5 +607,33 @@ mod tests {
             "re-signed cert2 must match patched image hashes"
         );
         assert_ne!(signed, patched, "re-sign must change the image");
+    }
+
+    #[test]
+    fn identifies_and_patches_jdy_x6b() {
+        // Minimal valid MTK LK container carrying the Honor X6b (JDY-LX2,
+        // MagicOS 10 / MT6768) unlock-init signature at 0x4cd8c (site 0x4cd90).
+        let mut data = vec![0u8; 0x50000];
+        data[0..4].copy_from_slice(&MTK_BLOB_MAGIC.to_le_bytes());
+        data[4..8].copy_from_slice(&(0x4fe00u32).to_le_bytes());
+        data[8..10].copy_from_slice(b"lk");
+        data[0x30..0x34].copy_from_slice(&MTK_HEADER2_MAGIC.to_le_bytes());
+        data[0x4cd8c..0x4cd8c + SIG_10_JDY.len()].copy_from_slice(SIG_10_JDY);
+
+        assert_eq!(identify(&data), LkIdentity::Original(FpVariant::Magicos10Jdy));
+        let out = patch_auto(&data).unwrap();
+        assert_eq!(out.variant, FpVariant::Magicos10Jdy);
+        assert_eq!(out.site_offset, 0x4cd90);
+        assert_eq!(out.before, [0x05, 0x46, 0x40, 0xb3]);
+        assert_eq!(out.after, [0x01, 0x25, 0x00, 0xbf]);
+        assert!(!out.already_patched);
+        assert_eq!(
+            identify(&out.data),
+            LkIdentity::Patched(FpVariant::Magicos10Jdy)
+        );
+
+        let twice = patch_auto(&out.data).unwrap();
+        assert!(twice.already_patched);
+        assert_eq!(twice.data, out.data);
     }
 }

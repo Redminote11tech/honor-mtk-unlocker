@@ -51,6 +51,8 @@ pub enum FpVariant {
     /// MagicOS 10 / Android 16 on MT6993 (LDY-AN00, Magic8 Pro Air).
     /// Requires the multi-site aarch64 patch plus CERT2 hash-override bypass.
     Magicos10Ldy,
+    /// MagicOS 10 / Android 16 on MT6768 (JDY-LX2 / HNJDY-M1, Honor X6b).
+    Magicos10Jdy,
 }
 
 impl FpVariant {
@@ -59,6 +61,7 @@ impl FpVariant {
             FpVariant::Magicos71 => "MagicOS 7.1 (fb-unlock init @ 0x403c4)",
             FpVariant::Magicos9 => "MagicOS 9 (fb-unlock init @ 0x4acc0)",
             FpVariant::Magicos10Ldy => "MagicOS 10 (LDY-AN00, 8-site patch + CERT2 override)",
+            FpVariant::Magicos10Jdy => "MagicOS 10 (JDY-LX2, fb-unlock init @ 0x4cd90)",
         }
     }
 }

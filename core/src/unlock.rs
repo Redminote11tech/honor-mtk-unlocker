@@ -6,7 +6,6 @@
 
 use crate::device::RootSession;
 use crate::lk::{self, PatchOutcome};
-use crate::model::FpVariant;
 use crate::model::LkIdentity;
 use crate::partition;
 use serde::Serialize;
@@ -220,18 +219,12 @@ pub fn execute(
     for (name, (path, data)) in [("lk_a", lk_a), ("lk_b", lk_b)] {
         backups.push(save(outdir, &format!("{name}-original.bin"), &data)?);
 
-        let lk_plan = lk_plan(&data);
-        if lk_plan.already_patched {
-            continue;
-        }
-        if lk_plan.identity != "original" {
-            return Err(format!("{name} not patchable: {}", lk_plan.identity));
-        }
-        let variant = match lk_plan.variant.as_deref() {
-            Some(v) if v.starts_with("MagicOS 7.1") => FpVariant::Magicos71,
-            Some(v) if v.starts_with("MagicOS 9") => FpVariant::Magicos9,
-            Some(v) if v.starts_with("MagicOS 10") => FpVariant::Magicos10Ldy,
-            _ => return Err(format!("{name}: unsupported variant")),
+        let variant = match lk::identify(&data) {
+            LkIdentity::Original(v) => v,
+            LkIdentity::Patched(_) => continue,
+            LkIdentity::Unknown => {
+                return Err(format!("{name} not patchable: unknown build"));
+            }
         };
 
         progress(ProgressEvent::Stage {

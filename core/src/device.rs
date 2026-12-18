@@ -35,6 +35,7 @@ pub fn out_file() -> String {
 /// Model check. Supported devices:
 /// - Honor 90 Lite: CRT-NX1 / CRT-N31 / HNCRT-M2 (CRT-N prefix)
 /// - Magic8 Pro Air: LDY-AN00 / HNLDY-M
+/// - Honor X6b: JDY-LX2 / JDY-L52 / HNJDY-M1 (JDY-L prefix)
 pub fn is_honor90_lite(model: &str) -> bool {
     let m = model.to_ascii_uppercase();
     m.starts_with("CRT-N")
@@ -42,6 +43,9 @@ pub fn is_honor90_lite(model: &str) -> bool {
         || m.contains("90 LITE")
         || m.starts_with("LDY-AN00")
         || m.starts_with("HNLDY-M")
+        || m.starts_with("JDY-L")
+        || m.starts_with("HNJDY-M")
+        || m.contains("X6B")
 }
 
 /// True when the SoC is MediaTek: platform starts with mt, or the SoC model
@@ -68,6 +72,16 @@ mod tests {
         assert!(!is_mtk_platform("", "SM7125"));
         assert!(!is_mtk_platform("qcom", ""));
         assert!(!is_mtk_platform("", ""));
+    }
+
+    #[test]
+    fn supported_models_recognized() {
+        assert!(is_honor90_lite("CRT-NX1"));
+        assert!(is_honor90_lite("LDY-AN00"));
+        assert!(is_honor90_lite("JDY-LX2"));
+        assert!(is_honor90_lite("JDY-L52"));
+        assert!(is_honor90_lite("HNJDY-M1"));
+        assert!(is_honor90_lite("Honor X6b"));
     }
 }
 
