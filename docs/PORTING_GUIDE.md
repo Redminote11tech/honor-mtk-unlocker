@@ -57,13 +57,15 @@
 |---|---|---|---|---|
 | `Magicos71` | Honor 90 Lite: `CRT-N*`, `HNCRT-M*`, строка содержит `90 LITE` | MagicOS 7.1, пример `C431E2R2P2` | ARM Thumb-2 | 1 место: файл `0x403c4`, `ff f7 b2 ff` → `01 20 00 bf` |
 | `Magicos9` | те же устройства Honor 90 Lite | MagicOS 9, пример `C431E9R2P3` | ARM Thumb-2 | 1 место: файл `0x4acc0`, `05 46 40 b3` → `01 25 00 bf` |
-| `Magicos10Jdy` | Honor X6b: `JDY-L*`, `HNJDY-M*`, строка содержит `X6B` | MagicOS 10, пример `10.0.0.175C636E5R2P1` | ARM Thumb-2 | 1 место: файл `0x4cd90`, `05 46 40 b3` → `01 25 00 bf` |
+| `Magicos10Jdy` | Honor X6b: `JDY-L*`, `HNJDY-M*`, строка содержит `X6B`; Honor X5c Plus: `NLA-LX2P`, `HNNLA-M` | MagicOS 9/10; X6b — `10.0.0.175C636E5R2P1`, NLA-LX2P — `9.0.0.294(C185E7R103P1)` | ARM Thumb-2 | 1 место по `SIG_10_JDY`: JDY `0x4cd90`, NLA-LX2P `0x4c874`; `05 46 40 b3` → `01 25 00 bf` |
 | `Magicos10Ldy` | Magic8 Pro Air: `LDY-AN00*`, `HNLDY-M*` | MagicOS 10 | AArch64 | 8 мест + CERT2 hash-override |
 
 Название функции `is_honor90_lite()` историческое: сейчас она проверяет все четыре
 семейства. Это не строгий whitelist: используются префиксы и подстроки. Например,
 любая модель с `X6B` в строке пройдёт проверку модели. Поэтому вторая линия
-защиты — совпадение байтов LK — обязательна.
+защиты — совпадение байтов LK — обязательна. `NLA-LX2P` попадает в рецепт
+`Magicos10Jdy`, потому что совпала сигнатура, а не потому что это «тот же X6b»:
+смещение патча у NLA-LX2P другое (`0x4c874`) и находится поиском сигнатуры.
 
 ### 1.3. Single-site рецепты: что означают байты
 
@@ -125,6 +127,71 @@ c4 f8 04 51              ; STR R5, [R4, #4] — запись поля +0x104
 
 Поэтому `unlock-plan` может показать `proceed: true` для файла-ложного
 срабатывания, а `unlock` затем остановится на проверке SHA ещё до записи.
+
+### 1.5. NLA-LX2P: cert2 override, фикс seclib и риск записи LK
+
+Устройство: `NLA-LX2P` / `HNNLA-M`, `MagicOS_9.0.0.294(C185E7R103P1)`,
+Android 15, `ro.board.platform=mt6768`, `ro.soc.model=MT6769V/CB`. В репозитории
+лежат дампы `docs/lk_a.bin` и `docs/lk_b.bin` (16 МиБ, SHA-256
+`18abb3d214d95aa144d330b9f85c4c74c9356ca8494366df089d66b12cd9b1d8`, слоты
+идентичны) и `docs/preloader_a.bin` (4 МиБ, SHA-256
+`4ce74561fbfcc80f0300e6762d41a2709cf2ae4c40e3bd76e9543099711b1431`). В LK
+сигнатура `SIG_10_JDY` найдена по `0x4c870`, место патча — `0x4c874`.
+
+После патча `unlock::execute()` вызывает `re_sign_cert2()`: перед настоящим
+DER `cert2` добавляется блок контекста `[0]` (`0xA0`) с новыми OID и хешами
+(`2.16.886.2454.2.4` для заголовка и `2.16.886.2454.2.1` для образа). Это
+**hash override**, а не настоящая переподпись. Он сработает, только если
+preloader извлекает хеши из начала `cert2`, включая вставленный блок.
+
+Что известно из публичных источников (без реверса этого preloader):
+
+- **CVE-2023-20696 / GHSA-hwpx-69hh-6g59** — type confusion в ASN.1-парсере
+  preloader. Первый фикс MediaTek не отключал извлечение хешей из подставленных
+  OID, поэтому появились варианты override: блок `0xA0`, «сырой» OID + BIT
+  STRING и обёртка BIT STRING.
+  [Advisory](https://github.com/metaredteam/external-disclosures/security/advisories/GHSA-hwpx-69hh-6g59),
+  [разбор sakrain](https://www.cnblogs.com/sakrain/p/21578248).
+- В разборе sakrain (2026-07-17) описан более новый фикс seclib: после проверки
+  подписи указатель на `cert2` переводится на **начало проверенного тела
+  сертификата**, и только потом извлекаются хеши. Тело с подписью остаётся
+  настоящим, а все блоки перед ним (`0xA0`, OID и т. п.) игнорируются. Автор
+  пишет, что CVE «возможно, CVE-2025-20730».
+- Официальное описание [CVE-2025-20730](https://www.cve.org/CVERecord?id=CVE-2025-20730)
+  / [MediaTek November 2025](https://corp.mediatek.com/product-security-bulletin/November-2025)
+  (`ALPS10068463`, `MSV-4141`) говорит лишь про «insecure default value» и
+  «improper authentication». Привязка именно к pointer-reset фиксу —
+  неофициальная, официального списка сборок с фиксом нет.
+- Публичных подтверждений, какие даты сборки preloader содержат pointer-reset
+  фикс, нет. Наоборот, публичный разбор `HEBEI77/earth-sbc-bypass` показывает,
+  что preloader Redmi 12C MT6768 со сборкой `20260331-125445` всё ещё берёт хеш
+  из первого совпавшего OID в начале `cert2`. А в разборе vivo MT6989W (прошивка
+  конца 2026 года) `0xA0`-override всё ещё проходит.
+- **Новый публичный обход для MT6768:**
+  [`HEBEI77/earth-sbc-bypass`](https://github.com/HEBEI77/earth-sbc-bypass)
+  (31.10.2026). Вместо `0xA0` перед `cert2` ставится 44-байтовый префикс
+  `OID 2.16.886.2454.2.1 + BIT STRING`. Проверено на одном Redmi 12C
+  (MT6768), не на Honor и не на NLA-LX2P. Это не обход pointer-reset фикса:
+  сборка автора всё ещё сканирует `cert2` с начала. Автор прямо пишет, что для
+  записи нужен BROM/DA и что другие прошивки не проверялись.
+- Готового публичного эксплойта именно против seclib с pointer-reset фиксом не
+  найдено. DA-эксплойты `heapb8`/`penumbra` для MT6768 и MagicOS 9 не
+  подтверждены и к проверке `cert2` в preloader напрямую не относятся.
+
+Строка сборки в дампе preloader — `2024_12_10` (`alps-mp-v0.mp1--2024_12_10_17_00`),
+то есть **до** ноября 2025. Это довод за то, что старый парсер и `cert2`
+override пройдёт. Но это не доказательство: Honor мог получить бэкпорт, а
+точную версию seclib без реверса или проверки на устройстве мы не подтвердили.
+Публичный обход `earth-sbc-bypass` теоретически можно попробовать, если override
+не пройдёт, но на NLA-LX2P он не проверялся.
+
+**Вывод о безопасности записи LK.** Патч LK меняет 4 байта и пересобирает
+`cert2`; если preloader не примет новый `cert2`, телефон не загрузится.
+Автоматического восстановления в инструменте нет. Запись можно считать
+условно безопасной **только** при заранее проверенном пути восстановления
+(рабочий BROM/DA или сервисное восстановление с оригинальным LK); без него
+риск кирпича остаётся, и гарантии, что LK загрузится, нет. Перед записью
+сохраните оба слота и проверьте, что восстановление реально доступно.
 
 ---
 
@@ -409,10 +476,10 @@ Flutter ждёт ответ с тем же `id` до 10 минут. Событи
 | `core/Cargo.lock` | Зафиксированные транзитивные версии. Менять только через `cargo` при необходимости; гайд не требует обновления зависимостей. |
 | `core/src/lib.rs` | Публичные модули и декларация модели безопасности: парсинг/патч — чистые функции, устройство — за тонким слоем adb; запись только по явному пути, неизвестное не патчится. |
 | `core/src/model.rs` | Общие типы: `PartitionInfo`, `PartitionKind`, `LkHeader`, `FpVariant` (4 варианта), `LkIdentity` (`Original`, `Patched`, `Unknown`), `PatchRecipe`, `DeviceInfo`, `hex_str()`. `DeviceInfo.supported` — только проверка модели; `is_mtk` отдельно. |
-| `core/src/device.rs` | `is_honor90_lite()`, `is_mtk_platform()`, `collect_device_info()`, DFRoot: `prepare_dfroot()`, `wait_for_root()`, `RootSession::exec()`, `auto_tap_launch_root()`. `prepare_dfroot()` ставит `persist.log.tag=V`, проверяет, что значение не начинается с `S`, ставит APK при отсутствии, запускает launcher, пытается нажать кнопку через `uiautomator`, удаляет старые `cmd`/`out`. `wait_for_root()` шлёт `id; echo <probe>` и проверяет `uid=0(root)`. `collect_device_info()` не выставляет `bootloader_unlocked` и `root_present` — это делает `proto.rs`/GUI. |
+| `core/src/device.rs` | `is_honor90_lite()` (включая `NLA-LX2P`/`HNNLA-M`), `is_mtk_platform()`, `collect_device_info()`, DFRoot: `prepare_dfroot()`, `wait_for_root()`, `RootSession::exec()`, `auto_tap_launch_root()`. `prepare_dfroot()` ставит `persist.log.tag=V`, проверяет, что значение не начинается с `S`, ставит APK при отсутствии, запускает launcher, пытается нажать кнопку через `uiautomator`, удаляет старые `cmd`/`out`. `wait_for_root()` шлёт `id; echo <probe>` и проверяет `uid=0(root)`. `collect_device_info()` не выставляет `bootloader_unlocked` и `root_present` — это делает `proto.rs`/GUI. |
 | `core/src/adb.rs` | Поиск adb: `ADB` → рядом с текущим executable → пользовательский каталог → `PATH`. `fetch_platform_tools()` скачивает `platform-tools-latest-{windows,darwin,linux}.zip` с `dl.google.com`, извлекает `adb` (+ две DLL на Windows), ставит `0755` на Unix. `single_device()` разбирает `adb devices`. `shell`, `getprop`, `setprop`, `is_package_installed`, `install_apk`, `resolve_launcher`, `start_launcher`. На Windows запускает `adb start-server` с null stdio до команд, чтобы демон не наследовал pipe. |
 | `core/src/partition.rs` | `discover()` читает `/dev/block/by-name/*` через `readlink -f`, иначе ищет `lk*`, `boot*`, `recovery*` в `/dev/block`. `resolve_by_name()`, `resolve_preloader()`. Чтение: `dd bs=4096 skip=<блоки> count=<блоки> | base64`, чанк 48 КиБ, вывод декодируется и склеивается. `partition_size()` пробует `blockdev --getsize64`, `stat -c%s`, `wc -c`; при неудаче читает до лимита. Запись: base64 → `dd of=<path> bs=4096 seek=<блок> conv=notrunc`, проверка маркера. `verify_readback()` сравнивает SHA-256. |
-| `core/src/lk.rs` | Главный файл портирования. Константы магии и payload `0x200`; сигнатуры `SIG_71`, `SIG_9`, `SIG_10_JDY` и их patched-варианты; LDY-константы; `recipe()`; `all_recipes()` (3 single-site); `parse_header()`; `find_site()`; `identify()`; `hint_fingerprint()` (ищет `c4 f8 04 51`, но **нигде не вызывается** из CLI/UI); `patch()`; `patch_auto()`; `patch_ldy()`; `re_sign_cert2()`; unit-тесты. `patch_auto()` не вызывает re-sign. `re_sign_cert2()` оставляет образ без изменений, если cert2 уже сходится или его нет. |
+| `core/src/lk.rs` | Главный файл портирования. Константы магии и payload `0x200`; сигнатуры `SIG_71`, `SIG_9`, `SIG_10_JDY` (JDY `0x4cd90` и NLA-LX2P `0x4c874`) и их patched-варианты; LDY-константы; `recipe()`; `all_recipes()` (3 single-site); `parse_header()`; `find_site()`; `identify()`; `hint_fingerprint()` (ищет `c4 f8 04 51`, но **нигде не вызывается** из CLI/UI); `patch()`; `patch_auto()`; `patch_ldy()`; `re_sign_cert2()`; unit-тесты. `patch_auto()` не вызывает re-sign. `re_sign_cert2()` оставляет образ без изменений, если cert2 уже сходится или его нет. |
 | `core/src/cert.rs` | `Header`, `Partition`, `Image`: разбор заголовков и cert-разделов, `compute_hashes()`, `matches_cert2()`, `rebuild()` с установкой `image_list_end=1` только у последнего элемента. DER-помощники, `override_hashes()`, `build_hash_override_block()`, `set_cert2_data()`, `cert2_matches()`, `cert2_override()`. Исходно порт логики `liblk` и `lk-unlock` (указаны в комментариях). Unit-тесты: разбор LK9, сравнение override с oracle, сравнение полного rebuild с oracle после «переворота» образа. |
 | `core/src/unlock.rs` | Оркестратор. `lk_plan()`, `build_plan()`, `plan()`, `save()`, `execute()`. `plan()` читает слоты и ничего не пишет. `execute()` дополнительно перечитывает слоты, делает backup, патч, re-sign, padding, запись, readback. Для LDY `lk_plan()` берёт `recipe(v)`-заглушку, поэтому в плане site будет `0x0`. |
 | `core/src/proto.rs` | JSON-lines сервер для Flutter и общая функция `make_support_pack()`. Команды: `ping`, `check`, `root`, `root_prepare`, `root_wait`, `root_status`, `ensure_outdir`, `fetch_adb`, `partitions`, `read_partition`, `dump_support`, `unlock_plan`, `unlock_execute`. `cmd_check` заполняет `bootloader_unlocked = (flash_locked.trim() == "0")` и `root_present` через `session.is_root()`. `make_support_pack()` проверяет только `is_mtk`; создаёт каталог `support-pack-<serial>`, читает LK при наличии сессии, пишет manifest и PR-шаблон. |
@@ -536,9 +603,10 @@ Flutter ждёт ответ с тем же `id` до 10 минут. Событи
    именно образ **до** re-sign.
 
 7. **План LDY показывает `site_offset: 0x0`.** `lk_plan()` для `Original`
-   вызывает `lk::recipe(v)`, а у LDY там заглушка с нулями. Текст шага также
-   общий («fb unlockstate + re-sign cert2»), а не про 8 мест. На безопасность
-   записи это не влияет, но отчёт вводит в заблуждение.
+   берёт фактическое место из `lk::patch()` (`0x4c874` для NLA-LX2P), а для
+   LDY оставляет заглушку `lk::recipe(v)` с нулями. Текст шага также общий
+   («fb unlockstate + re-sign cert2»), а не про 8 мест. На безопасность записи
+   это не влияет, но отчёт LDY вводит в заблуждение.
 
 8. **`identify()` для LDY не проверяет SHA стока.** Ложный файл нужного размера
    с якорем получит `Original(Magicos10Ldy)` и `proceed: true`. `patch_ldy()`
@@ -546,8 +614,10 @@ Flutter ждёт ответ с тем же `id` до 10 минут. Событи
    валидности LDY-образа.
 
 9. **Покрытие тестами неодинаково.** Для 7.1 и 9 есть реальные стоковые и
-   patched-фикстуры и golden-сравнения. Для X6b (`Magicos10Jdy`) тест строит
-   синтетический минимальный контейнер: реального JDY-дампа в репозитории нет.
+   patched-фикстуры и golden-сравнения. Для X6b и NLA-LX2P (`Magicos10Jdy`) тест
+   строит синтетический минимальный контейнер: реальные дампы NLA-LX2P лежат в
+   `docs/lk_a.bin`/`docs/lk_b.bin`, но как фикстуры тестов не подключены; для
+   X6b реального JDY-дампа в репозитории нет.
    Для LDY есть только проверка констант и синтетическая идентификация по
    размеру/якорю; `patch_ldy()` на реальном 7,9-МиБ дампе не тестируется. Oracle
    cert2 относится к MagicOS 9. `seccfg_locked/unlocked`, `oracle_cert2`,
@@ -1112,6 +1182,8 @@ adb shell getprop ro.boot.flash.locked   # ожидается 0, если пат
 - [ ] Прочитаны раздел 1 и раздел 5; понятно, что патч не постоянный и не
       меняет `USER LockState`.
 - [ ] Телефон — ваш или есть явное разрешение; есть план восстановления.
+- [ ] Для NLA-LX2P прочитан раздел 1.5: cert2 override не гарантирован, а путь
+      восстановления (BROM/DA/сервис) проверен заранее.
 - [ ] Сделан support pack или иной backup обоих слотов; reserved-файлы сохранены
       вне папки сборки.
 - [ ] `adb devices` показывает ровно одно `device`.

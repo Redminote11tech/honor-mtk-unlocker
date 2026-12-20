@@ -36,6 +36,7 @@ pub fn out_file() -> String {
 /// - Honor 90 Lite: CRT-NX1 / CRT-N31 / HNCRT-M2 (CRT-N prefix)
 /// - Magic8 Pro Air: LDY-AN00 / HNLDY-M
 /// - Honor X6b: JDY-LX2 / JDY-L52 / HNJDY-M1 (JDY-L prefix)
+/// - Honor NLA-LX2P: NLA-LX2P / HNNLA-M (MagicOS 9, MT6769V/CB)
 pub fn is_honor90_lite(model: &str) -> bool {
     let m = model.to_ascii_uppercase();
     m.starts_with("CRT-N")
@@ -45,6 +46,8 @@ pub fn is_honor90_lite(model: &str) -> bool {
         || m.starts_with("HNLDY-M")
         || m.starts_with("JDY-L")
         || m.starts_with("HNJDY-M")
+        || m.starts_with("NLA-LX2P")
+        || m.starts_with("HNNLA-M")
         || m.contains("X6B")
 }
 
@@ -81,6 +84,8 @@ mod tests {
         assert!(is_honor90_lite("JDY-LX2"));
         assert!(is_honor90_lite("JDY-L52"));
         assert!(is_honor90_lite("HNJDY-M1"));
+        assert!(is_honor90_lite("NLA-LX2P"));
+        assert!(is_honor90_lite("HNNLA-M"));
         assert!(is_honor90_lite("Honor X6b"));
     }
 }
