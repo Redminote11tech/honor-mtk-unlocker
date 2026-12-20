@@ -64,6 +64,10 @@ Open a pull request on GitHub and attach the support folder. A contributor can
 then add a fingerprint to `core/src/lk.rs` (all_recipes) and a golden test.
 Unknown firmware is never guessed; it is refused until a fingerprint exists.
 
+For a full code walkthrough, a file-by-file analysis, all usage scenarios, and
+step-by-step porting instructions (in Russian), see
+[docs/PORTING_GUIDE.md](docs/PORTING_GUIDE.md).
+
 ## Quick start on Linux
 
 ### CachyOS / Arch package
