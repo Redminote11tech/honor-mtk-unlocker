@@ -18,6 +18,8 @@
 //! replacing the 4-byte init that stored 0 with one that stores 1:
 //! - MagicOS 7.1: file offset 0x403c4  `ff f7 b2 ff` -> `01 20 00 bf`
 //! - MagicOS 9:   file offset 0x4acc0  `05 46 40 b3` -> `01 25 00 bf`
+//! - MagicOS 9 NLA-LX2P / MagicOS 10 JDY: same replacement, located by
+//!   SIG_10_JDY (observed at file offsets 0x4c874 and 0x4cd90).
 
 use crate::model::{FpVariant, LkHeader, LkIdentity, PatchRecipe};
 use sha2::{Digest, Sha256};
@@ -635,5 +637,30 @@ mod tests {
         let twice = patch_auto(&out.data).unwrap();
         assert!(twice.already_patched);
         assert_eq!(twice.data, out.data);
+    }
+
+    #[test]
+    fn identifies_and_patches_nla_lx2p_with_jdy_recipe() {
+        // NLA-LX2P (MagicOS 9.0.0.294, MT6769V/CB) carries the same
+        // unlock-init signature as JDY-LX2, at a different offset:
+        // signature at 0x4c870, patch site at 0x4c874.
+        let mut data = vec![0u8; 0x50000];
+        data[0..4].copy_from_slice(&MTK_BLOB_MAGIC.to_le_bytes());
+        data[4..8].copy_from_slice(&(0x4fe00u32).to_le_bytes());
+        data[8..10].copy_from_slice(b"lk");
+        data[0x30..0x34].copy_from_slice(&MTK_HEADER2_MAGIC.to_le_bytes());
+        data[0x4c870..0x4c870 + SIG_10_JDY.len()].copy_from_slice(SIG_10_JDY);
+
+        assert_eq!(identify(&data), LkIdentity::Original(FpVariant::Magicos10Jdy));
+        let out = patch_auto(&data).unwrap();
+        assert_eq!(out.variant, FpVariant::Magicos10Jdy);
+        assert_eq!(out.site_offset, 0x4c874);
+        assert_eq!(out.before, [0x05, 0x46, 0x40, 0xb3]);
+        assert_eq!(out.after, [0x01, 0x25, 0x00, 0xbf]);
+        assert!(!out.already_patched);
+        assert_eq!(
+            identify(&out.data),
+            LkIdentity::Patched(FpVariant::Magicos10Jdy)
+        );
     }
 }

@@ -5,6 +5,9 @@ Open your **Honor MediaTek** device's bootloader. Fully supported on:
 - **Honor X6b** (`JDY-LX2` / `JDY-L52` / `HNJDY-M1`, MT6768) — MagicOS 10
 - **Honor Magic8 Pro Air** (`LDY-AN00` / `HNLDY-M`, MT6993) — MagicOS 10
 
+Also supported by matching LK signature (not yet verified on a live device):
+- **Honor X5c Plus** (`NLA-LX2P` / `HNNLA-M`, MT6768) — MagicOS 9
+
 Every other Honor MediaTek device can produce a read-only support pack so new
 firmware can be added.
 
@@ -63,6 +66,10 @@ Not supported yet? The tool can make a support pack for you:
 Open a pull request on GitHub and attach the support folder. A contributor can
 then add a fingerprint to `core/src/lk.rs` (all_recipes) and a golden test.
 Unknown firmware is never guessed; it is refused until a fingerprint exists.
+
+For a full code walkthrough, a file-by-file analysis, all usage scenarios, and
+step-by-step porting instructions (in Russian), see
+[docs/PORTING_GUIDE.md](docs/PORTING_GUIDE.md).
 
 ## Quick start on Linux
 
@@ -139,12 +146,14 @@ its own directory before falling back to `PATH`.
 | Honor 90 Lite — MagicOS 7.1 (`C431E2R2P2`, MT6833) | `0x403c4` | `ff f7 b2 ff` | `01 20 00 bf` |
 | Honor 90 Lite — MagicOS 9 (`C431E9R2P3`, MT6833) | `0x4acc0` | `05 46 40 b3` | `01 25 00 bf` |
 | Honor X6b — MagicOS 10 (`JDY-LX2`, `10.0.0.175C636E5R2P1`, MT6768) | `0x4cd90` | `05 46 40 b3` | `01 25 00 bf` |
+| Honor X5c Plus — MagicOS 9 (`NLA-LX2P`, `9.0.0.294(C185E7R103P1)`, MT6768) | `0x4c874` | `05 46 40 b3` | `01 25 00 bf` |
 | Magic8 Pro Air — MagicOS 10 (`LDY-AN00`, MT6993) | `0x156a4` (8 sites) | `b8 ff ff 97` | `20 00 80 52` |
 
-The MagicOS 7.1, 9, and Honor X6b MagicOS 10 patches are single-site Thumb-2
+The MagicOS 7.1, 9, and Honor X6b/X5c Plus patches are single-site Thumb-2
 patches that force the cached FB unlockstate (`+0x104`) to `1` and re-sign
-`cert2`. The Magic8 Pro Air (`LDY-AN00`) recipe uses eight AArch64 instruction
-patches plus the CERT2 hash-override bypass so the patched container still
+`cert2`. Honor X6b and X5c Plus share the same signature; the X5c Plus patch
+site is at `0x4c874`. The Magic8 Pro Air (`LDY-AN00`) recipe uses eight AArch64
+instruction patches plus the CERT2 hash-override bypass so the patched container still
 verifies against `BL2_EXT`. It is validated against the pinned stock and
 patched container hashes from the upstream `honor-ldy-an00-lk-unlock` project.
 
@@ -170,6 +179,9 @@ available). Once the patched LK is written and you reboot, fastboot reports
 - The tool writes backups before every write. Keep them.
 - Do not relock while a patched LK is installed.
 - Do not run OTA updates while unlocked. OTA can overwrite the LK.
+- Honor X5c Plus (`NLA-LX2P`) uses a `cert2` hash-override block. If its
+  preloader rejects the rebuilt `cert2`, the phone will not boot. Keep a
+  verified restore path before writing LK.
 - There is no confirmed rescue path on some builds. A failed LK write can brick
   the device.
 
