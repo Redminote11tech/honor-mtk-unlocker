@@ -176,6 +176,30 @@ pub fn make_support_pack(
                 Err(e) => failures.push(json!({"name": name, "error": e})),
             }
         }
+
+        // Best-effort preloader dump so maintainers can verify whether the
+        // preloader's DER parser accepts the cert2 hash-override block before
+        // enabling a new SoC/build.
+        match crate::partition::resolve_preloader(sess) {
+            Ok(path) => match crate::partition::read_partition(sess, &path, 4) {
+                Ok(data) => {
+                    let dest = dir.join("preloader.bin");
+                    if let Err(e) = std::fs::write(&dest, &data) {
+                        failures.push(json!({"name": "preloader", "error":
+                            format!("save failed: {e}")}));
+                    } else {
+                        files.push(DumpFileEntry {
+                            name: "preloader".to_string(),
+                            size: data.len(),
+                            sha256: lk::sha256(&data),
+                            saved_as: dest.display().to_string(),
+                        });
+                    }
+                }
+                Err(e) => failures.push(json!({"name": "preloader", "error": e})),
+            },
+            Err(e) => notes.push(format!("preloader not dumped ({e})")),
+        }
     }
 
     let identity = DeviceIdentity {
@@ -203,14 +227,17 @@ pub fn make_support_pack(
          Kernel: {kernel}\n\
          SDK: {sdk}\n\
          Slot: {slot}\n\n\
-         LK dumps:\n\
+         Dumps:\n\
          - {lk_a} (sha256 {sha_a})\n\
-         - {lk_b} (sha256 {sha_b})\n\n\
-         Attach `lk_a.bin` and `lk_b.bin` to this PR (GitHub allows up to 25 MB\n\
-         attachments). Do not attach seccfg, oeminfo, or any other partition\n\
+         - {lk_b} (sha256 {sha_b})\n\
+         - {preloader} (sha256 {sha_pl})\n\n\
+         Attach `lk_a.bin`, `lk_b.bin`, and `preloader.bin` (if present) to a\n\
+         GitHub issue (GitHub allows up to 25 MB attachments; do not commit raw\n\
+         dumps to git). Do not attach seccfg, oeminfo, or any other partition\n\
          dumps.\n\n\
-         These are the stock LK images. A contributor can add a fingerprint to \
-         `core/src/lk.rs` (all_recipes) from them.",
+         `lk_a.bin`/`lk_b.bin` let a contributor derive the patch fingerprint in\n\
+         `core/src/lk.rs`, and `preloader.bin` lets reviewers verify that the\n\
+         preloader accepts the `cert2` hash-override block.",
         model = identity.model,
         product = identity.product,
         platform = identity.platform,
@@ -238,6 +265,16 @@ pub fn make_support_pack(
         sha_b = files
             .iter()
             .find(|f| f.name == "lk_b")
+            .map(|f| f.sha256.clone())
+            .unwrap_or_default(),
+        preloader = files
+            .iter()
+            .find(|f| f.name == "preloader")
+            .map(|f| f.saved_as.clone())
+            .unwrap_or_else(|| "(not dumped)".to_string()),
+        sha_pl = files
+            .iter()
+            .find(|f| f.name == "preloader")
             .map(|f| f.sha256.clone())
             .unwrap_or_default(),
     );

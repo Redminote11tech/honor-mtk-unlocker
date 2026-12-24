@@ -55,14 +55,16 @@ Not supported yet? The tool can make a support pack for you:
 
 1. Connect the device with USB debugging enabled.
 2. Tap **Create support pack (PR)**.
-3. The tool attempts temporary root, then dumps both LK slots and device
+3. The tool attempts temporary root, then dumps both LK slots, `preloader`
+   (best-effort, so reviewers can verify `cert2` override support), and device
    identity (model, build, SoC, kernel).
 4. It writes `support-pack-<serial>/` with `lk_a.bin`, `lk_b.bin`,
-   `manifest.json` and `PR_TEMPLATE.md`.
+   `preloader.bin` (when readable), `manifest.json` and `PR_TEMPLATE.md`.
 
-Open a pull request on GitHub and attach the support folder. A contributor can
-then add a fingerprint to `core/src/lk.rs` (all_recipes) and a golden test.
-Unknown firmware is never guessed; it is refused until a fingerprint exists.
+Open a GitHub issue and attach the support folder (do not commit raw binary
+dumps to git). A contributor can then verify `preloader` + LK and add a
+fingerprint to `core/src/lk.rs` (`all_recipes`) with a unit test. Unknown
+firmware is never guessed; it is refused until a fingerprint exists.
 
 ## Quick start on Linux
 
