@@ -1,0 +1,4 @@
+User-agent: *
+Allow: /
+
+Sitemap: https://redminote11tech.github.io/honor-mtk-unlocker/sitemap.xml

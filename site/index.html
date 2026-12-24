@@ -1,0 +1,527 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Honor MTK Unlocker - Bootloader Unlock for Honor 90 Lite (CRT-NX1) &amp; Honor MediaTek Devices</title>
+  <meta name="description" content="Open-source bootloader unlock tool for Honor MediaTek devices including Honor 90 Lite (CRT-NX1), Honor X6b (JDY-LX2), and Magic8 Pro Air (LDY-AN00). Free Windows and Linux builds with LK patching, cert2 re-signing, automatic backups, and readback verification.">
+  <meta name="keywords" content="Honor MTK Unlocker, Honor 90 Lite bootloader unlock, CRT-NX1 unlock bootloader, Honor X6b JDY-LX2 bootloader unlock, MagicOS 9 unlock, MagicOS 10 unlock, Honor MediaTek unlock, MT6833, MT6768, LK patch">
+  <link rel="canonical" href="https://redminote11tech.github.io/honor-mtk-unlocker/">
+
+  <!-- Paste your Google Search Console verification meta tag below once created -->
+  <!-- <meta name="google-site-verification" content="YOUR_VERIFICATION_CODE" /> -->
+
+  <meta property="og:type" content="website">
+  <meta property="og:title" content="Honor MTK Unlocker - Honor 90 Lite &amp; Honor MediaTek Bootloader Unlock">
+  <meta property="og:description" content="Open-source LK-only bootloader unlock tool for Honor 90 Lite (CRT-NX1), Honor X6b (JDY-LX2), and Magic8 Pro Air (LDY-AN00). Windows and Linux builds with automatic backups and readback verification.">
+  <meta property="og:url" content="https://redminote11tech.github.io/honor-mtk-unlocker/">
+  <meta name="twitter:card" content="summary">
+
+  <script type="application/ld+json">
+  {
+    "@context": "https://schema.org",
+    "@type": "SoftwareApplication",
+    "name": "Honor MTK Unlocker",
+    "operatingSystem": "Windows, Linux",
+    "applicationCategory": "UtilitiesApplication",
+    "softwareVersion": "0.1.0",
+    "license": "https://www.gnu.org/licenses/gpl-3.0.html",
+    "url": "https://redminote11tech.github.io/honor-mtk-unlocker/",
+    "downloadUrl": "https://github.com/Redminote11tech/honor-mtk-unlocker/releases/latest",
+    "codeRepository": "https://github.com/Redminote11tech/honor-mtk-unlocker",
+    "description": "Open-source bootloader unlock wizard (Flutter + Rust) for Honor MediaTek devices including Honor 90 Lite (CRT-NX1), Honor X6b (JDY-LX2), and Magic8 Pro Air (LDY-AN00).",
+    "offers": {
+      "@type": "Offer",
+      "price": "0",
+      "priceCurrency": "USD"
+    }
+  }
+  </script>
+
+  <script type="application/ld+json">
+  {
+    "@context": "https://schema.org",
+    "@type": "FAQPage",
+    "mainEntity": [
+      {
+        "@type": "Question",
+        "name": "Can I flash the patched LK via fastboot on a locked Honor device?",
+        "acceptedAnswer": {
+          "@type": "Answer",
+          "text": "No, not while the bootloader is locked. On a locked Honor device, fastboot flash lk_a or lk_b is rejected by the locked fastboot gate. Honor MTK Unlocker uses temporary root (DFRoot) over ADB to back up, patch, re-sign cert2, write, and verify both LK slots directly from Android. Once rebooted, fastboot reports FB LockState: UNLOCKED."
+        }
+      },
+      {
+        "@type": "Question",
+        "name": "Does Honor MTK Unlocker work on Snapdragon Honor phones?",
+        "acceptedAnswer": {
+          "@type": "Answer",
+          "text": "No. Honor MTK Unlocker is strictly for Honor MediaTek (MTK) devices. Snapdragon and Kirin devices are detected and rejected safely."
+        }
+      },
+      {
+        "@type": "Question",
+        "name": "Will OTA updates remove the unlock?",
+        "acceptedAnswer": {
+          "@type": "Answer",
+          "text": "Yes. Because this is an LK-only patch, installing an OTA update can overwrite lk_a or lk_b with stock LK and remove the unlock. Do not take OTA updates while running modified boot, ramdisk, or system images, and do not relock while patched LK is installed."
+        }
+      }
+    ]
+  }
+  </script>
+
+  <style>
+    :root {
+      --bg: #f7f7f5;
+      --surface: #ffffff;
+      --surface-alt: #f0f0ec;
+      --ink: #16181d;
+      --muted: #535865;
+      --border: #dcdcd6;
+      --accent: #1d4ed8;
+      --accent-hover: #1e40af;
+      --warn-bg: #fff8eb;
+      --warn-border: #d97706;
+      --warn-ink: #78350f;
+      --mono: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+      --sans: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Inter, Helvetica, Arial, sans-serif;
+    }
+
+    @media (prefers-color-scheme: dark) {
+      :root {
+        --bg: #111317;
+        --surface: #181b21;
+        --surface-alt: #20242c;
+        --ink: #eef0f4;
+        --muted: #a1a7b5;
+        --border: #2b303b;
+        --accent: #3b82f6;
+        --accent-hover: #60a5fa;
+        --warn-bg: #2a1f0d;
+        --warn-border: #f59e0b;
+        --warn-ink: #fde68a;
+      }
+    }
+
+    * { box-sizing: border-box; }
+
+    body {
+      margin: 0;
+      font-family: var(--sans);
+      background: var(--bg);
+      color: var(--ink);
+      line-height: 1.6;
+      -webkit-font-smoothing: antialiased;
+    }
+
+    a { color: var(--accent); text-decoration: none; }
+    a:hover { text-decoration: underline; }
+
+    header {
+      border-bottom: 1px solid var(--border);
+      background: var(--surface);
+    }
+
+    .nav {
+      max-width: 960px;
+      margin: 0 auto;
+      padding: 14px 20px;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 16px;
+      flex-wrap: wrap;
+    }
+
+    .brand {
+      font-weight: 700;
+      font-size: 16px;
+      color: var(--ink);
+      letter-spacing: -0.01em;
+    }
+
+    .nav-links {
+      display: flex;
+      gap: 18px;
+      font-size: 14px;
+    }
+
+    .nav-links a { color: var(--muted); }
+    .nav-links a:hover { color: var(--ink); text-decoration: none; }
+
+    main {
+      max-width: 960px;
+      margin: 0 auto;
+      padding: 48px 20px 72px;
+    }
+
+    .hero {
+      padding-bottom: 36px;
+      border-bottom: 1px solid var(--border);
+    }
+
+    .eyebrow {
+      font-family: var(--mono);
+      font-size: 12px;
+      color: var(--muted);
+      margin-bottom: 10px;
+    }
+
+    h1 {
+      margin: 0 0 14px;
+      font-size: clamp(28px, 4.5vw, 42px);
+      line-height: 1.15;
+      letter-spacing: -0.025em;
+    }
+
+    .lead {
+      margin: 0 0 24px;
+      max-width: 68ch;
+      color: var(--muted);
+      font-size: 17px;
+    }
+
+    .cta-row {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 12px;
+      align-items: center;
+    }
+
+    .btn {
+      display: inline-flex;
+      align-items: center;
+      gap: 8px;
+      padding: 11px 18px;
+      border-radius: 8px;
+      font-weight: 600;
+      font-size: 14px;
+      border: 1px solid transparent;
+      cursor: pointer;
+    }
+
+    .btn-primary {
+      background: var(--accent);
+      color: #ffffff;
+    }
+
+    .btn-primary:hover {
+      background: var(--accent-hover);
+      text-decoration: none;
+    }
+
+    .btn-secondary {
+      background: var(--surface);
+      color: var(--ink);
+      border-color: var(--border);
+    }
+
+    .btn-secondary:hover {
+      background: var(--surface-alt);
+      text-decoration: none;
+    }
+
+    .meta-note {
+      margin-top: 14px;
+      font-size: 13px;
+      color: var(--muted);
+    }
+
+    section {
+      padding: 36px 0;
+      border-bottom: 1px solid var(--border);
+    }
+
+    section:last-of-type { border-bottom: none; }
+
+    h2 {
+      margin: 0 0 16px;
+      font-size: 22px;
+      letter-spacing: -0.015em;
+    }
+
+    h3 {
+      margin: 20px 0 8px;
+      font-size: 16px;
+    }
+
+    p { margin: 0 0 12px; color: var(--muted); }
+    p strong { color: var(--ink); }
+
+    .table-wrap {
+      overflow-x: auto;
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: 10px;
+    }
+
+    table {
+      width: 100%;
+      border-collapse: collapse;
+      font-size: 14px;
+    }
+
+    th, td {
+      text-align: left;
+      padding: 12px 14px;
+      border-bottom: 1px solid var(--border);
+    }
+
+    tr:last-child td { border-bottom: none; }
+
+    th {
+      background: var(--surface-alt);
+      font-weight: 600;
+      color: var(--ink);
+      font-size: 13px;
+    }
+
+    code {
+      font-family: var(--mono);
+      font-size: 0.9em;
+      background: var(--surface-alt);
+      padding: 2px 5px;
+      border-radius: 4px;
+      color: var(--ink);
+    }
+
+    .steps {
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(220px, 1fr));
+      gap: 14px;
+      margin-top: 12px;
+    }
+
+    .card {
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: 10px;
+      padding: 16px;
+    }
+
+    .step-num {
+      font-family: var(--mono);
+      font-size: 12px;
+      color: var(--accent);
+      font-weight: 700;
+      margin-bottom: 6px;
+    }
+
+    .card h3 { margin: 0 0 6px; font-size: 15px; }
+    .card p { margin: 0; font-size: 14px; }
+
+    .warning {
+      background: var(--warn-bg);
+      border: 1px solid var(--warn-border);
+      border-radius: 10px;
+      padding: 16px 18px;
+      color: var(--warn-ink);
+      font-size: 14px;
+    }
+
+    .warning strong { color: var(--warn-ink); }
+    .warning ul { margin: 8px 0 0; padding-left: 20px; }
+    .warning li { margin-bottom: 4px; }
+
+    details {
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: 10px;
+      padding: 14px 16px;
+      margin-bottom: 10px;
+    }
+
+    summary {
+      font-weight: 600;
+      cursor: pointer;
+      color: var(--ink);
+    }
+
+    details p {
+      margin: 10px 0 0;
+      font-size: 14px;
+    }
+
+    footer {
+      max-width: 960px;
+      margin: 0 auto;
+      padding: 24px 20px 48px;
+      font-size: 13px;
+      color: var(--muted);
+      border-top: 1px solid var(--border);
+      display: flex;
+      justify-content: space-between;
+      flex-wrap: wrap;
+      gap: 12px;
+    }
+  </style>
+</head>
+<body>
+  <header>
+    <nav class="nav">
+      <a class="brand" href="./">Honor MTK Unlocker</a>
+      <div class="nav-links">
+        <a href="#supported">Supported Devices</a>
+        <a href="#how-it-works">How It Works</a>
+        <a href="#support-pack">Add Your Device</a>
+        <a href="#faq">FAQ</a>
+        <a href="https://github.com/Redminote11tech/honor-mtk-unlocker">GitHub</a>
+      </div>
+    </nav>
+  </header>
+
+  <main>
+    <div class="hero">
+      <div class="eyebrow">OPEN SOURCE (GPL-3.0) / FLUTTER + RUST / WINDOWS &amp; LINUX</div>
+      <h1>Unlock Your Honor MediaTek Bootloader Safely</h1>
+      <p class="lead">
+        <strong>Honor MTK Unlocker</strong> is a free, open-source bootloader unlock wizard for
+        <strong>Honor 90 Lite (CRT-NX1)</strong>, <strong>Honor X6b (JDY-LX2)</strong>, and
+        <strong>Magic8 Pro Air (LDY-AN00)</strong>. It backs up both LK slots, matches verified
+        firmware signatures, re-signs <code>cert2</code>, and verifies every write by SHA-256 readback.
+      </p>
+      <div class="cta-row">
+        <a class="btn btn-primary" href="https://github.com/Redminote11tech/honor-mtk-unlocker/releases/latest">
+          Download Latest Release (Windows &amp; Linux)
+        </a>
+        <a class="btn btn-secondary" href="https://github.com/Redminote11tech/honor-mtk-unlocker">
+          View Source on GitHub
+        </a>
+      </div>
+      <div class="meta-note">
+        Windows zip includes <code>adb.exe</code>, required USB DLLs, and <code>DFRoot.apk</code> out of the box.
+        MediaTek devices only; Snapdragon devices are rejected automatically.
+      </div>
+    </div>
+
+    <section id="supported">
+      <h2>Supported Devices &amp; Firmware</h2>
+      <p>
+        Matching is content-based against verified LK signatures. Unknown builds are never guessed and are always refused until a firmware fingerprint is reviewed and tested.
+      </p>
+      <div class="table-wrap">
+        <table>
+          <thead>
+            <tr>
+              <th>Device</th>
+              <th>Model / SoC</th>
+              <th>MagicOS Build</th>
+              <th>LK Patch Site</th>
+            </tr>
+          </thead>
+          <tbody>
+            <tr>
+              <td><strong>Honor 90 Lite</strong></td>
+              <td><code>CRT-NX1</code> / <code>CRT-N31</code> (MT6833)</td>
+              <td>MagicOS 7.1 (<code>C431E2R2P2</code>)</td>
+              <td><code>0x403c4</code> (Thumb-2 + cert2)</td>
+            </tr>
+            <tr>
+              <td><strong>Honor 90 Lite</strong></td>
+              <td><code>CRT-NX1</code> / <code>HNCRT-M2</code> (MT6833)</td>
+              <td>MagicOS 9 (<code>C431E9R2P3</code>)</td>
+              <td><code>0x4acc0</code> (Thumb-2 + cert2)</td>
+            </tr>
+            <tr>
+              <td><strong>Honor X6b</strong></td>
+              <td><code>JDY-LX2</code> / <code>HNJDY-M1</code> (MT6768)</td>
+              <td>MagicOS 10 (<code>10.0.0.175C636E5R2P1</code>)</td>
+              <td><code>0x4cd90</code> (Thumb-2 + cert2)</td>
+            </tr>
+            <tr>
+              <td><strong>Honor Magic8 Pro Air</strong></td>
+              <td><code>LDY-AN00</code> / <code>HNLDY-M</code> (MT6993)</td>
+              <td>MagicOS 10</td>
+              <td><code>0x156a4</code> (8 AArch64 sites + cert2)</td>
+            </tr>
+          </tbody>
+        </table>
+      </div>
+    </section>
+
+    <section id="how-it-works">
+      <h2>How It Works</h2>
+      <p>
+        The unlock is <strong>LK-only</strong>. No other partitions are written, and backups are saved to your home folder before any write begins.
+      </p>
+      <div class="steps">
+        <div class="card">
+          <div class="step-num">STEP 01</div>
+          <h3>Connect via ADB</h3>
+          <p>Enable USB Debugging in Developer Options, plug in your phone, and launch Honor MTK Unlocker.</p>
+        </div>
+        <div class="card">
+          <div class="step-num">STEP 02</div>
+          <h3>Temp Root via DFRoot</h3>
+          <p>The wizard installs and opens DFRoot. Tap "Launch root" on the phone to open a temporary uid-0 channel.</p>
+        </div>
+        <div class="card">
+          <div class="step-num">STEP 03</div>
+          <h3>Backup, Patch &amp; Re-sign</h3>
+          <p>Both <code>lk_a</code> and <code>lk_b</code> are backed up, patched at the verified signature, and <code>cert2</code> re-signed.</p>
+        </div>
+        <div class="card">
+          <div class="step-num">STEP 04</div>
+          <h3>Write &amp; Readback Verify</h3>
+          <p>Both slots are written and verified by SHA-256 readback. Reboot and fastboot reports <code>FB LockState: UNLOCKED</code>.</p>
+        </div>
+      </div>
+    </section>
+
+    <section id="support-pack">
+      <h2>Have Another Honor MediaTek Device?</h2>
+      <p>
+        If your Honor MTK model is not listed yet, click <strong>Create support pack (PR)</strong> in the app. It runs read-only and saves <code>lk_a.bin</code>, <code>lk_b.bin</code>, <code>preloader.bin</code> (when readable), and device metadata without touching your phone or collecting personal identifiers.
+      </p>
+      <p>
+        Open a <a href="https://github.com/Redminote11tech/honor-mtk-unlocker/issues/new">GitHub Issue</a> and attach the support pack folder so we can verify both <code>preloader</code> and <code>lk</code> before adding support.
+      </p>
+
+      <div class="warning">
+        <strong>Important Safety Warnings</strong>
+        <ul>
+          <li>Beta research software. Keep the backups saved in <code>honor-mtk-unlocker-output</code>.</li>
+          <li><strong>Do not install OTA updates</strong> while unlocked or running modified boot/ramdisk/system images. OTAs overwrite LK and remove the unlock.</li>
+          <li><strong>Do not relock</strong> while a patched LK is installed.</li>
+          <li><code>USER LockState</code> stays <code>LOCKED</code>; only <code>FB LockState</code> becomes <code>UNLOCKED</code> (sufficient for flashing and booting modified images).</li>
+        </ul>
+      </div>
+    </section>
+
+    <section id="faq">
+      <h2>Frequently Asked Questions</h2>
+
+      <details>
+        <summary>Can I flash the patched LK via fastboot?</summary>
+        <p>
+          No, not while the bootloader is still locked. A locked fastboot gate rejects <code>fastboot flash lk_a</code> and <code>lk_b</code>. That is why this tool uses temporary root (DFRoot) over ADB to write the patched and re-signed LK directly from Android. Once rebooted, fastboot reports <code>FB LockState: UNLOCKED</code> and accepts flashing.
+        </p>
+      </details>
+
+      <details>
+        <summary>Do I need to install ADB separately on Windows?</summary>
+        <p>
+          No. The Windows release zip already includes Google's <code>adb.exe</code>, <code>AdbWinApi.dll</code>, and <code>AdbWinUsbApi.dll</code> alongside <code>honor_mtk_unlocker.exe</code>. Just extract the entire zip to a folder and run it.
+        </p>
+      </details>
+
+      <details>
+        <summary>Does this work on Snapdragon Honor phones?</summary>
+        <p>
+          No. This tool targets MediaTek (MTK) LK bootloaders only. Non-MediaTek devices are detected and safely rejected.
+        </p>
+      </details>
+    </section>
+  </main>
+
+  <footer>
+    <span>Honor MTK Unlocker (GPL-3.0-or-later)</span>
+    <span>
+      <a href="https://github.com/Redminote11tech/honor-mtk-unlocker">GitHub Repo</a> &middot;
+      <a href="https://github.com/Redminote11tech/honor-mtk-unlocker/releases">Releases</a> &middot;
+      <a href="https://github.com/Redminote11tech/honor-mtk-unlocker/issues">Issues</a>
+    </span>
+  </footer>
+</body>
+</html>
