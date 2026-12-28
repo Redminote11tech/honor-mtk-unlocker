@@ -58,12 +58,12 @@ fn lk_plan(data: &[u8]) -> LkPlan {
     let sha = lk::sha256(data);
     match lk::identify(data) {
         LkIdentity::Original(v) => {
-            let r = lk::recipe(v);
+            let site_offset = lk::find_site_for(data, v).unwrap_or_else(|| lk::recipe(v).site_offset);
             LkPlan {
                 present: true,
                 identity: "original".into(),
                 variant: Some(v.label().into()),
-                site_offset: Some(format!("0x{:x}", r.site_offset)),
+                site_offset: Some(format!("0x{:x}", site_offset)),
                 needs_patch: true,
                 already_patched: false,
                 sha256: sha,

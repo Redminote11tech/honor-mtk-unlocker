@@ -185,6 +185,16 @@ fn find_site(data: &[u8], sig: &[u8], sig_site_rel: usize) -> Option<usize> {
     None
 }
 
+/// Locate the patch site offset for a known variant without copying or hashing
+/// the image.
+pub fn find_site_for(data: &[u8], variant: FpVariant) -> Option<usize> {
+    if variant == FpVariant::Magicos10Ldy {
+        return Some(LDY_ANCHOR_OFFSET);
+    }
+    let r = recipe(variant);
+    find_site(data, r.signature, r.sig_site_rel)
+}
+
 /// Identify an LK image's firmware family and patch state.
 pub fn identify(data: &[u8]) -> LkIdentity {
     for r in all_recipes() {
@@ -635,5 +645,30 @@ mod tests {
         let twice = patch_auto(&out.data).unwrap();
         assert!(twice.already_patched);
         assert_eq!(twice.data, out.data);
+    }
+
+    #[test]
+    fn identifies_and_patches_nla_lx2p() {
+        // Honor X5c Plus (NLA-LX2P, MagicOS 9.0.0.294) shares SIG_10_JDY at
+        // 0x4c870 (patch site 0x4c874).
+        let mut data = vec![0u8; 0x50000];
+        data[0..4].copy_from_slice(&MTK_BLOB_MAGIC.to_le_bytes());
+        data[4..8].copy_from_slice(&(0x4fe00u32).to_le_bytes());
+        data[8..10].copy_from_slice(b"lk");
+        data[0x30..0x34].copy_from_slice(&MTK_HEADER2_MAGIC.to_le_bytes());
+        data[0x4c870..0x4c870 + SIG_10_JDY.len()].copy_from_slice(SIG_10_JDY);
+
+        assert_eq!(identify(&data), LkIdentity::Original(FpVariant::Magicos10Jdy));
+        assert_eq!(find_site_for(&data, FpVariant::Magicos10Jdy), Some(0x4c874));
+        let out = patch_auto(&data).unwrap();
+        assert_eq!(out.variant, FpVariant::Magicos10Jdy);
+        assert_eq!(out.site_offset, 0x4c874);
+        assert_eq!(out.before, [0x05, 0x46, 0x40, 0xb3]);
+        assert_eq!(out.after, [0x01, 0x25, 0x00, 0xbf]);
+        assert!(!out.already_patched);
+        assert_eq!(
+            identify(&out.data),
+            LkIdentity::Patched(FpVariant::Magicos10Jdy)
+        );
     }
 }
