@@ -225,12 +225,17 @@ impl Adb {
         if !out.status.success() {
             let stderr = String::from_utf8_lossy(&out.stderr).trim().to_string();
             let stdout = String::from_utf8_lossy(&out.stdout).trim().to_string();
+            let detail = match (stderr.is_empty(), stdout.is_empty()) {
+                (false, false) => format!("{stderr} | {stdout}"),
+                (false, true) => stderr,
+                (true, false) => stdout,
+                (true, true) => "(no output)".to_string(),
+            };
             return Err(format!(
-                "adb `{}` failed ({}): {} {}",
+                "adb `{}` failed ({}): {}",
                 summarize_args(args),
                 out.status,
-                stderr,
-                stdout
+                detail
             ));
         }
         Ok(String::from_utf8_lossy(&out.stdout).to_string())

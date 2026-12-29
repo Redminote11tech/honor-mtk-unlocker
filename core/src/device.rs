@@ -296,19 +296,23 @@ impl RootSession {
     pub fn exec(&self, cmd: &str) -> Result<String, String> {
         match self.channel {
             RootChannel::DirectAdb => {
-                let b64 =
-                    base64::Engine::encode(&base64::engine::general_purpose::STANDARD, cmd.as_bytes());
+                let b64 = base64::Engine::encode(
+                    &base64::engine::general_purpose::STANDARD,
+                    cmd.as_bytes(),
+                );
                 let out = self
                     .adb
-                    .shell(&format!("echo {b64} | base64 -d | sh"))?;
+                    .shell(&format!("echo {b64} | base64 -d | sh 2>&1"))?;
                 Ok(out.replace("\r\n", "\n").trim_end().to_string())
             }
             RootChannel::Su => {
-                let b64 =
-                    base64::Engine::encode(&base64::engine::general_purpose::STANDARD, cmd.as_bytes());
+                let b64 = base64::Engine::encode(
+                    &base64::engine::general_purpose::STANDARD,
+                    cmd.as_bytes(),
+                );
                 let out = self
                     .adb
-                    .shell(&format!("echo {b64} | base64 -d | su -c sh"))?;
+                    .shell(&format!("su -c 'echo {b64} | base64 -d | sh' 2>&1"))?;
                 Ok(out.replace("\r\n", "\n").trim_end().to_string())
             }
             RootChannel::DfRoot => {

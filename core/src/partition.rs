@@ -173,7 +173,8 @@ pub fn write_bytes(session: &RootSession, path: &str, data: &[u8]) -> Result<(),
     push_res?;
 
     let cmd = format!(
-        "dd if={remote_stage} of={path} bs={BLOCK_SIZE} conv=notrunc 2>/dev/null && sync && rm -f {remote_stage} && echo WROTE_OK"
+        "blockdev --setrw {path} 2>/dev/null || true; \
+         dd if={remote_stage} of={path} bs={BLOCK_SIZE} conv=notrunc && sync && rm -f {remote_stage} && echo WROTE_OK"
     );
     let res = session.exec(&cmd);
     if res.is_err() {
