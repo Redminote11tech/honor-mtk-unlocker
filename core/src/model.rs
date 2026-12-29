@@ -54,6 +54,8 @@ pub enum FpVariant {
     /// MagicOS 10 / Android 16 on MT6768 (JDY-LX2 / HNJDY-M1, Honor X6b)
     /// and MagicOS 9 / Android 15 on MT6768/MT6769 (NLA-LX2P / HNNLA-M, Honor X5c Plus).
     Magicos10Jdy,
+    /// MagicOS 10/11 on MT6858 (LNA-NX1 / HNLNA-M1, Honor 600 Lite, AArch64 LK).
+    Magicos10Lna,
 }
 
 impl FpVariant {
@@ -63,6 +65,7 @@ impl FpVariant {
             FpVariant::Magicos9 => "MagicOS 9 (fb-unlock init @ 0x4acc0)",
             FpVariant::Magicos10Ldy => "MagicOS 10 (LDY-AN00, 8-site patch + CERT2 override)",
             FpVariant::Magicos10Jdy => "MT6768 MagicOS 9/10 (JDY/NLA, fb-unlock init)",
+            FpVariant::Magicos10Lna => "MagicOS 10/11 (LNA-NX1, MT6858 aarch64 @ 0x14398)",
         }
     }
 }

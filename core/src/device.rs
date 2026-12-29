@@ -48,6 +48,7 @@ pub fn out_file() -> String {
 /// - Magic8 Pro Air: LDY-AN00 / HNLDY-M
 /// - Honor X6b: JDY-LX2 / JDY-L52 / HNJDY-M1 (JDY-L prefix)
 /// - Honor X5c Plus: NLA-LX2P / HNNLA-M
+/// - Honor 600 Lite: LNA-NX1 / HNLNA-M1
 pub fn is_honor90_lite(model: &str) -> bool {
     let m = model.to_ascii_uppercase();
     m.starts_with("CRT-N")
@@ -61,6 +62,9 @@ pub fn is_honor90_lite(model: &str) -> bool {
         || m.starts_with("NLA-LX2P")
         || m.starts_with("HNNLA-M")
         || m.contains("X5C PLUS")
+        || m.starts_with("LNA-N")
+        || m.starts_with("HNLNA-M")
+        || m.contains("600 LITE")
 }
 
 /// True when the SoC is MediaTek: platform starts with mt, or the SoC model
@@ -100,6 +104,9 @@ mod tests {
         assert!(is_honor90_lite("NLA-LX2P"));
         assert!(is_honor90_lite("HNNLA-M"));
         assert!(is_honor90_lite("Honor X5c Plus"));
+        assert!(is_honor90_lite("LNA-NX1"));
+        assert!(is_honor90_lite("HNLNA-M1"));
+        assert!(is_honor90_lite("Honor 600 Lite"));
     }
 }
 
@@ -113,16 +120,17 @@ pub fn collect_device_info(adb: &Adb, serial: &str) -> Result<DeviceInfo, String
     let platform = prop("ro.board.platform");
     let soc_model = prop("ro.soc.model");
     let is_mtk = is_mtk_platform(&platform, &soc_model);
+    let supported = is_honor90_lite(&model) || is_honor90_lite(&product);
     Ok(DeviceInfo {
         serial: serial.to_string(),
-        model: model.clone(),
+        model,
         product,
         sdk,
         abi,
         slot: slot.trim_start_matches('_').to_string(),
         flash_locked: Some(prop("ro.boot.flash.locked")),
         verified_boot_state: Some(prop("ro.boot.verifiedbootstate")),
-        supported: is_honor90_lite(&model),
+        supported,
         bootloader_unlocked: None,
         root_present: false,
         platform,

@@ -45,6 +45,14 @@ const SIG_10_JDY: &[u8] = &[
 const SIG_10_JDY_PATCHED: &[u8] = &[
     0xff, 0xf7, 0xae, 0xff, 0x01, 0x25, 0x00, 0xbf, 0x00, 0x26, 0xc4, 0xf8, 0x04, 0x51,
 ];
+/// Honor 600 Lite (LNA-NX1 / HNLNA-M1, MT6858, AArch64 LK):
+///   0x14390: bl #0x15930 ; mov x19, x0 ; bl #0x14084 ; cbnz w0, #0x141b4
+const SIG_10_LNA: &[u8] = &[
+    0xe8, 0x05, 0x00, 0x94, 0xf3, 0x03, 0x00, 0xaa, 0xbb, 0xff, 0xff, 0x97, 0xc0, 0x00, 0x00, 0x35,
+];
+const SIG_10_LNA_PATCHED: &[u8] = &[
+    0xe8, 0x05, 0x00, 0x94, 0xf3, 0x03, 0x00, 0xaa, 0x20, 0x00, 0x80, 0x52, 0xc0, 0x00, 0x00, 0x35,
+];
 
 /// LDY-AN00 (Magic8 Pro Air, MT6993) stock container pin, from the
 /// upstream honor-ldy-an00-lk-unlock recipe.
@@ -107,14 +115,23 @@ pub fn recipe(variant: FpVariant) -> PatchRecipe {
             signature: SIG_10_JDY,
             sig_site_rel: 4,
         },
+        FpVariant::Magicos10Lna => PatchRecipe {
+            variant,
+            site_offset: 0x14398,
+            expected_before: [0xbb, 0xff, 0xff, 0x97],
+            replace_with: [0x20, 0x00, 0x80, 0x52],
+            signature: SIG_10_LNA,
+            sig_site_rel: 8,
+        },
     }
 }
 
-pub fn all_recipes() -> [PatchRecipe; 3] {
+pub fn all_recipes() -> [PatchRecipe; 4] {
     [
         recipe(FpVariant::Magicos71),
         recipe(FpVariant::Magicos9),
         recipe(FpVariant::Magicos10Jdy),
+        recipe(FpVariant::Magicos10Lna),
     ]
 }
 
@@ -213,6 +230,7 @@ pub fn identify(data: &[u8]) -> LkIdentity {
             FpVariant::Magicos71 => SIG_71_PATCHED,
             FpVariant::Magicos9 => SIG_9_PATCHED,
             FpVariant::Magicos10Jdy => SIG_10_JDY_PATCHED,
+            FpVariant::Magicos10Lna => SIG_10_LNA_PATCHED,
             FpVariant::Magicos10Ldy => continue,
         };
         if let Some(site) = find_site(data, patched_sig, r.sig_site_rel) {
@@ -669,6 +687,31 @@ mod tests {
         assert_eq!(
             identify(&out.data),
             LkIdentity::Patched(FpVariant::Magicos10Jdy)
+        );
+    }
+
+    #[test]
+    fn identifies_and_patches_lna_600_lite() {
+        // Honor 600 Lite (LNA-NX1 / HNLNA-M1, MT6858, AArch64 LK) carries
+        // SIG_10_LNA at 0x14390 (patch site 0x14398).
+        let mut data = vec![0u8; 0x20000];
+        data[0..4].copy_from_slice(&MTK_BLOB_MAGIC.to_le_bytes());
+        data[4..8].copy_from_slice(&(0x1fe00u32).to_le_bytes());
+        data[8..10].copy_from_slice(b"lk");
+        data[0x30..0x34].copy_from_slice(&MTK_HEADER2_MAGIC.to_le_bytes());
+        data[0x14390..0x14390 + SIG_10_LNA.len()].copy_from_slice(SIG_10_LNA);
+
+        assert_eq!(identify(&data), LkIdentity::Original(FpVariant::Magicos10Lna));
+        assert_eq!(find_site_for(&data, FpVariant::Magicos10Lna), Some(0x14398));
+        let out = patch_auto(&data).unwrap();
+        assert_eq!(out.variant, FpVariant::Magicos10Lna);
+        assert_eq!(out.site_offset, 0x14398);
+        assert_eq!(out.before, [0xbb, 0xff, 0xff, 0x97]);
+        assert_eq!(out.after, [0x20, 0x00, 0x80, 0x52]);
+        assert!(!out.already_patched);
+        assert_eq!(
+            identify(&out.data),
+            LkIdentity::Patched(FpVariant::Magicos10Lna)
         );
     }
 }
