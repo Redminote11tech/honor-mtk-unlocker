@@ -108,6 +108,26 @@ mod tests {
         assert!(is_honor90_lite("HNLNA-M1"));
         assert!(is_honor90_lite("Honor 600 Lite"));
     }
+
+    #[test]
+    fn parses_aidl_parcel_u32() {
+        assert_eq!(
+            parse_parcel_u32("Result: Parcel( 00000000 00000000   '........')"),
+            Some(0)
+        );
+        assert_eq!(
+            parse_parcel_u32("Result: Parcel( 00000000 00000001   '........')"),
+            Some(1)
+        );
+        assert_eq!(
+            parse_parcel_u32("Result: Parcel( 00000000 00000002   '........')"),
+            Some(2)
+        );
+        assert_eq!(
+            parse_parcel_u32("Result: Parcel( ffffffff 00000001   '........')"),
+            None
+        );
+    }
 }
 
 pub fn collect_device_info(adb: &Adb, serial: &str) -> Result<DeviceInfo, String> {
@@ -361,4 +381,96 @@ fn rand_suffix() -> u64 {
         .unwrap_or(0);
     let c = COUNTER.fetch_add(1, Ordering::Relaxed);
     (n % 1_000_000) * 1000 + (c % 1000)
+}
+
+/// Parse a `service call` Parcel response returning a single int32/uint32.
+/// Word 0 is the AIDL status/exception code (must be `00000000`); word 1 is
+/// the return value.
+pub fn parse_parcel_u32(out: &str) -> Option<u32> {
+    let start = out.find("Parcel(")? + 7;
+    let body = &out[start..];
+    let hex_words: Vec<u32> = body
+        .split_whitespace()
+        .take_while(|tok| tok.len() == 8 && tok.chars().all(|c| c.is_ascii_hexdigit()))
+        .filter_map(|tok| u32::from_str_radix(tok, 16).ok())
+        .collect();
+    if hex_words.len() >= 2 && hex_words[0] == 0 {
+        Some(hex_words[1])
+    } else {
+        None
+    }
+}
+
+/// Safely switch active A/B slot via standard AOSP AIDL `IBootControl`
+/// (`android.hardware.boot.IBootControl/default`).
+///
+/// Runs 5 read-only probes first (`getActiveBootSlot`, `getCurrentSlot`,
+/// `getNumberSlots == 2`, `getSuffix(target)`, `isSlotBootable(target) == 1`).
+/// If ANY probe fails, does NOT switch slots and returns `Err`.
+pub fn switch_slot_aidl_safe(
+    session: &RootSession,
+    current_slot: u32,
+    target_slot: u32,
+) -> Result<(), String> {
+    const SVC: &str = "android.hardware.boot.IBootControl/default";
+    let call = |args: &str| session.exec(&format!("service call {SVC} {args}"));
+
+    let active = parse_parcel_u32(&call("1")?)
+        .ok_or_else(|| "AIDL IBootControl probe 1 (getActiveBootSlot) failed".to_string())?;
+    if active != current_slot {
+        return Err(format!(
+            "AIDL getActiveBootSlot returned {active}, expected {current_slot}"
+        ));
+    }
+
+    let current = parse_parcel_u32(&call("2")?)
+        .ok_or_else(|| "AIDL IBootControl probe 2 (getCurrentSlot) failed".to_string())?;
+    if current != current_slot {
+        return Err(format!(
+            "AIDL getCurrentSlot returned {current}, expected {current_slot}"
+        ));
+    }
+
+    let num_slots = parse_parcel_u32(&call("3")?)
+        .ok_or_else(|| "AIDL IBootControl probe 3 (getNumberSlots) failed".to_string())?;
+    if num_slots != 2 {
+        return Err(format!("AIDL getNumberSlots returned {num_slots}, expected 2"));
+    }
+
+    let suffix_out = call(&format!("5 i32 {target_slot}"))?;
+    let expected_utf16 = if target_slot == 1 {
+        "0062005f" // "_b" in UTF-16LE
+    } else {
+        "0061005f" // "_a" in UTF-16LE
+    };
+    if !suffix_out.contains("00000000") || !suffix_out.to_ascii_lowercase().contains(expected_utf16)
+    {
+        return Err(format!(
+            "AIDL getSuffix({target_slot}) did not match expected suffix (got: {suffix_out})"
+        ));
+    }
+
+    let bootable = parse_parcel_u32(&call(&format!("6 i32 {target_slot}"))?)
+        .ok_or_else(|| "AIDL IBootControl probe 6 (isSlotBootable) failed".to_string())?;
+    if bootable != 1 {
+        return Err(format!(
+            "inactive slot {target_slot} is not marked bootable (isSlotBootable={bootable}); refusing to switch slots"
+        ));
+    }
+
+    // All 5 read-only probes passed -> safe to call setActiveBootSlot (9).
+    let set_out = call(&format!("9 i32 {target_slot}"))?;
+    if !set_out.contains("00000000") {
+        return Err(format!("AIDL setActiveBootSlot({target_slot}) failed: {set_out}"));
+    }
+
+    // Confirm active slot actually changed.
+    let new_active = parse_parcel_u32(&call("1")?)
+        .ok_or_else(|| "AIDL post-switch getActiveBootSlot failed".to_string())?;
+    if new_active != target_slot {
+        return Err(format!(
+            "AIDL setActiveBootSlot({target_slot}) did not take effect (still {new_active})"
+        ));
+    }
+    Ok(())
 }

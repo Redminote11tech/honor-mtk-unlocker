@@ -237,16 +237,25 @@ fn cmd_patch_lk(args: &[String]) -> Result<(), String> {
         "lna" => lk::patch(&data, FpVariant::Magicos10Lna)?,
         _ => return Err("--variant must be auto|71|9|ldy|jdy|lna".into()),
     };
+    let mut out_bytes = outcome.data;
+    if args.iter().any(|a| a == "--sign") {
+        let orig_len = data.len();
+        out_bytes = lk::re_sign_cert2(&out_bytes)?;
+        if out_bytes.len() < orig_len {
+            out_bytes.resize(orig_len, 0);
+        }
+    }
+    let final_sha = lk::sha256(&out_bytes);
     let out_path = opt(args, "--out")
         .map(PathBuf::from)
         .unwrap_or_else(|| PathBuf::from(format!("{file}.patched")));
-    std::fs::write(&out_path, &outcome.data).map_err(|e| e.to_string())?;
+    std::fs::write(&out_path, &out_bytes).map_err(|e| e.to_string())?;
     println!("variant:   {:?}", outcome.variant);
     println!("site:      0x{:x}", outcome.site_offset);
     println!("before:    {}", hex::encode(outcome.before));
     println!("after:     {}", hex::encode(outcome.after));
     println!("already_patched: {}", outcome.already_patched);
-    println!("sha256:    {}", outcome.sha256_after);
+    println!("sha256:    {final_sha}");
     println!("out:       {}", out_path.display());
     Ok(())
 }

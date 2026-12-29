@@ -174,7 +174,7 @@ pub fn write_bytes(session: &RootSession, path: &str, data: &[u8]) -> Result<(),
 
     let cmd = format!(
         "blockdev --setrw {path} 2>/dev/null || true; \
-         dd if={remote_stage} of={path} bs={BLOCK_SIZE} conv=notrunc && sync && rm -f {remote_stage} && echo WROTE_OK"
+         dd if={remote_stage} of={path} bs={BLOCK_SIZE} conv=notrunc,fsync && sync && rm -f {remote_stage} && echo WROTE_OK"
     );
     let res = session.exec(&cmd);
     if res.is_err() {
@@ -188,6 +188,16 @@ pub fn write_bytes(session: &RootSession, path: &str, data: &[u8]) -> Result<(),
     Ok(())
 }
 
+/// Read back a written partition and return its SHA-256 hex digest.
+pub fn readback_sha256(
+    session: &RootSession,
+    path: &str,
+    blocks: u64,
+) -> Result<String, String> {
+    let data = read_blocks(session, path, blocks)?;
+    Ok(crate::lk::sha256(&data))
+}
+
 /// Read back and compare SHA-256 of a written partition.
 pub fn verify_readback(
     session: &RootSession,
@@ -195,7 +205,6 @@ pub fn verify_readback(
     expected_sha: &str,
     blocks: u64,
 ) -> Result<bool, String> {
-    let data = read_blocks(session, path, blocks)?;
-    let sha = crate::lk::sha256(&data);
+    let sha = readback_sha256(session, path, blocks)?;
     Ok(sha == expected_sha)
 }

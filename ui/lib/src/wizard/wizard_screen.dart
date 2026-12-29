@@ -1065,6 +1065,7 @@ class _DoneCard extends StatelessWidget {
     final scheme = Theme.of(context).colorScheme;
     final writes = (report['writes'] as List? ?? []);
     final backups = (report['backups'] as List? ?? []);
+    final fastbootSteps = (report['fastboot_steps'] as List? ?? []);
     return Card(
       color: scheme.primaryContainer,
       child: Padding(
@@ -1079,7 +1080,9 @@ class _DoneCard extends StatelessWidget {
                 const SizedBox(width: 12),
                 Expanded(
                   child: Text(
-                    'Reboot your device for unlock to take place',
+                    fastbootSteps.isNotEmpty
+                        ? 'Finish in Fastboot (active slot was UFS write-protected)'
+                        : 'Reboot your device for unlock to take place',
                     style: TextStyle(
                       fontWeight: FontWeight.w700,
                       fontSize: 16,
@@ -1092,6 +1095,33 @@ class _DoneCard extends StatelessWidget {
             const SizedBox(height: 12),
             Text('Written: ${writes.join(', ')}',
                 style: TextStyle(color: scheme.onPrimaryContainer)),
+            if (fastbootSteps.isNotEmpty) ...[
+              const SizedBox(height: 10),
+              Text(
+                'The inactive slot was patched and set active via verified AIDL '
+                'IBootControl. Run these commands in a terminal to finish '
+                'unlocking your main slot (does not wipe userdata):',
+                style: TextStyle(color: scheme.onPrimaryContainer),
+              ),
+              const SizedBox(height: 8),
+              Container(
+                width: double.infinity,
+                padding: const EdgeInsets.all(12),
+                decoration: BoxDecoration(
+                  color: scheme.surface,
+                  borderRadius: BorderRadius.circular(10),
+                ),
+                child: SelectableText(
+                  fastbootSteps.join('\n'),
+                  style: TextStyle(
+                    fontFamily: 'monospace',
+                    fontSize: 12,
+                    color: scheme.onSurface,
+                  ),
+                ),
+              ),
+              const SizedBox(height: 10),
+            ],
             Text('Backups (restore if anything fails):',
                 style: TextStyle(color: scheme.onPrimaryContainer)),
             for (final b in backups.take(5))

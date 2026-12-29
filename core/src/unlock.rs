@@ -52,6 +52,10 @@ pub struct UnlockReport {
     pub writes: Vec<String>,
     pub readback_ok: bool,
     pub notes: Vec<String>,
+    /// Populated when UFS hardware write-protect blocked the active LK slot,
+    /// the inactive slot was patched + verified, and the active slot was
+    /// safely switched via AIDL `IBootControl` for a 3-command Fastboot finish.
+    pub fastboot_steps: Vec<String>,
 }
 
 fn lk_plan(data: &[u8]) -> LkPlan {
@@ -215,13 +219,38 @@ pub fn execute(
     let mut backups = Vec::new();
     let mut writes = Vec::new();
     let mut notes = Vec::new();
+    let mut fastboot_steps = Vec::new();
 
-    for (name, (path, data)) in [("lk_a", lk_a), ("lk_b", lk_b)] {
+    // Detect active A/B slot (`_a` -> 0, `_b` -> 1) and write the INACTIVE
+    // slot first. On newer Honor UFS devices (e.g. MT6858), LK hardware
+    // write-protects the active slot while leaving the inactive slot writable.
+    let active_suffix = session
+        .adb
+        .getprop("ro.boot.slot_suffix")
+        .unwrap_or_default()
+        .trim()
+        .to_string();
+    let (slots, active_name, active_idx, inactive_idx) = if active_suffix == "_b" {
+        ([("lk_a", lk_a), ("lk_b", lk_b)], "lk_b", 1u32, 0u32)
+    } else {
+        ([("lk_b", lk_b), ("lk_a", lk_a)], "lk_a", 0u32, 1u32)
+    };
+    let active_letter = if active_idx == 1 { "b" } else { "a" };
+
+    let mut inactive_written = false;
+
+    for (name, (path, data)) in slots {
         backups.push(save(outdir, &format!("{name}-original.bin"), &data)?);
+        let orig_sha = lk::sha256(&data);
 
         let variant = match lk::identify(&data) {
             LkIdentity::Original(v) => v,
-            LkIdentity::Patched(_) => continue,
+            LkIdentity::Patched(_) => {
+                if name != active_name {
+                    inactive_written = true;
+                }
+                continue;
+            }
             LkIdentity::Unknown => {
                 return Err(format!("{name} not patchable: unknown build"));
             }
@@ -254,7 +283,48 @@ pub fn execute(
         }
         let sha256_after = lk::sha256(&write_data);
 
-        partition::write_bytes(session, &path, &write_data)?;
+        let write_res = partition::write_bytes(session, &path, &write_data);
+        let wp_blocked = match &write_res {
+            Err(e) => {
+                let low = e.to_ascii_lowercase();
+                low.contains("remote i/o error")
+                    || low.contains("read-only")
+                    || low.contains("write error")
+                    || low.contains("i/o error")
+            }
+            Ok(_) => false,
+        };
+
+        if wp_blocked && name == active_name && inactive_written {
+            // Active slot is UFS hardware write-protected, while the inactive
+            // slot was already patched and verified! Save the patched active
+            // image and attempt a safe AIDL IBootControl slot switch (5
+            // read-only probes first).
+            let saved_patched = save(outdir, &format!("{name}-patched-signed.img"), &write_data)?;
+            notes.push(format!(
+                "{name} is hardware write-protected (UFS WP); saved patched image to {saved_patched}"
+            ));
+            match crate::device::switch_slot_aidl_safe(session, active_idx, inactive_idx) {
+                Ok(_) => {
+                    notes.push(format!(
+                        "Verified AIDL IBootControl and switched active slot to _{} for Fastboot finish",
+                        if inactive_idx == 1 { "b" } else { "a" }
+                    ));
+                    fastboot_steps.push("adb reboot bootloader".to_string());
+                    fastboot_steps.push(format!("fastboot flash {name} \"{saved_patched}\""));
+                    fastboot_steps.push(format!("fastboot set_active {active_letter}"));
+                    fastboot_steps.push("fastboot reboot".to_string());
+                    break;
+                }
+                Err(e) => {
+                    return Err(format!(
+                        "{name} is UFS hardware write-protected and safe AIDL slot switch could not run ({e}). \
+                         Inactive slot is already patched and verified; patched {name} saved at {saved_patched}"
+                    ));
+                }
+            }
+        }
+        write_res?;
         writes.push(name.into());
 
         progress(ProgressEvent::Stage {
@@ -263,11 +333,40 @@ pub fn execute(
         });
         let readback_blocks =
             (write_data.len() as u64 + partition::BLOCK_SIZE - 1) / partition::BLOCK_SIZE;
-        let ok = partition::verify_readback(session, &path, &sha256_after, readback_blocks)?;
-        if !ok {
+        let actual_sha = partition::readback_sha256(session, &path, readback_blocks)?;
+        if actual_sha != sha256_after {
+            if actual_sha == orig_sha && name == active_name && inactive_written {
+                let saved_patched =
+                    save(outdir, &format!("{name}-patched-signed.img"), &write_data)?;
+                notes.push(format!(
+                    "{name} remained stock after write (UFS WP); saved patched image to {saved_patched}"
+                ));
+                match crate::device::switch_slot_aidl_safe(session, active_idx, inactive_idx) {
+                    Ok(_) => {
+                        notes.push(format!(
+                            "Verified AIDL IBootControl and switched active slot to _{} for Fastboot finish",
+                            if inactive_idx == 1 { "b" } else { "a" }
+                        ));
+                        fastboot_steps.push("adb reboot bootloader".to_string());
+                        fastboot_steps.push(format!("fastboot flash {name} \"{saved_patched}\""));
+                        fastboot_steps.push(format!("fastboot set_active {active_letter}"));
+                        fastboot_steps.push("fastboot reboot".to_string());
+                        break;
+                    }
+                    Err(e) => {
+                        return Err(format!(
+                            "{name} remained stock after write (UFS write-protect) and safe AIDL slot switch could not run ({e}). \
+                             Patched {name} saved at {saved_patched}"
+                        ));
+                    }
+                }
+            }
             return Err(format!(
-                "{name} readback mismatch after write, restore backups"
+                "{name} readback mismatch after write (expected {sha256_after}, got {actual_sha}), restore backups"
             ));
+        }
+        if name != active_name {
+            inactive_written = true;
         }
         notes.push(format!(
             "{name} write verified by readback ({sha256_after})"
@@ -280,5 +379,6 @@ pub fn execute(
         writes,
         readback_ok: true,
         notes,
+        fastboot_steps,
     })
 }

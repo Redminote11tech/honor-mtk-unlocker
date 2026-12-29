@@ -1,11 +1,11 @@
 # Honor MTK Unlocker
 
 Open your **Honor MediaTek** device's bootloader. Fully supported on:
-- **Honor 90 Lite** (`CRT-NX1` / `CRT-N31` / `HNCRT-M2`, MT6833) — MagicOS 7.1 & MagicOS 9
-- **Honor X6b** (`JDY-LX2` / `JDY-L52` / `HNJDY-M1`, MT6768) — MagicOS 10
-- **Honor X5c Plus** (`NLA-LX2P` / `HNNLA-M`, MT6768/MT6769) — MagicOS 9 *(signature & preloader verified, pending live device test)*
-- **Honor 600 Lite** (`LNA-NX1` / `HNLNA-M1`, MT6858) — MagicOS 10 / 11 *(AArch64 LK + cert2 verified, pending live device test)*
-- **Honor Magic8 Pro Air** (`LDY-AN00` / `HNLDY-M`, MT6993) — MagicOS 10
+- **Honor 90 Lite** (`CRT-NX1` / `CRT-N31` / `HNCRT-M2`, MT6833) - MagicOS 7.1 & MagicOS 9 *(live-verified)*
+- **Honor 600 Lite** (`LNA-NX1` / `HNLNA-M1`, MT6858) - MagicOS 10 & MagicOS 11 *(live-verified, uses automatic UFS write-protect inactive-slot bypass)*
+- **Honor X6b** (`JDY-LX2` / `JDY-L52` / `HNJDY-M1`, MT6768) - MagicOS 10
+- **Honor X5c Plus** (`NLA-LX2P` / `HNNLA-M`, MT6768/MT6769) - MagicOS 9 *(signature & preloader verified, pending live device test)*
+- **Honor Magic8 Pro Air** (`LDY-AN00` / `HNLDY-M`, MT6993) - MagicOS 10
 
 Every other Honor MediaTek device can produce a read-only support pack so new
 firmware can be added.
@@ -82,7 +82,7 @@ makepkg -si
 Or install a release package with pacman:
 
 ```bash
-sudo pacman -U honor-mtk-unlocker-0.1.0-17-x86_64.pkg.tar.zst
+sudo pacman -U honor-mtk-unlocker-0.1.0-22-x86_64.pkg.tar.zst
 ```
 
 Launch "Honor MTK Unlocker" from your application menu.
@@ -144,7 +144,7 @@ its own directory before falling back to `PATH`.
 | Honor 90 Lite — MagicOS 9 (`C431E9R2P3`, MT6833) | `0x4acc0` | `05 46 40 b3` | `01 25 00 bf` |
 | Honor X6b — MagicOS 10 (`JDY-LX2`, `10.0.0.175C636E5R2P1`, MT6768) | `0x4cd90` | `05 46 40 b3` | `01 25 00 bf` |
 | Honor X5c Plus — MagicOS 9 (`NLA-LX2P`, `9.0.0.294(C185E7R103P1)`, MT6768/MT6769, pending live test) | `0x4c874` | `05 46 40 b3` | `01 25 00 bf` |
-| Honor 600 Lite — MagicOS 10/11 (`LNA-NX1` / `HNLNA-M1`, MT6858, AArch64, pending live test) | `0x14398` | `bb ff ff 97` | `20 00 80 52` |
+| Honor 600 Lite — MagicOS 10/11 (`LNA-NX1` / `HNLNA-M1`, MT6858, AArch64, live-verified) | `0x14398` | `bb ff ff 97` | `20 00 80 52` |
 | Magic8 Pro Air — MagicOS 10 (`LDY-AN00`, MT6993) | `0x156a4` (8 sites) | `b8 ff ff 97` | `20 00 80 52` |
 
 The MagicOS 7.1, 9, and Honor X6b MagicOS 10 patches are single-site Thumb-2
@@ -159,6 +159,15 @@ so builds that share the same init code are handled automatically. Unknown
 builds are refused, never guessed.
 
 ## FAQ
+
+### Does this wipe userdata?
+
+**No.** The tool only patches `lk_a`/`lk_b` and never runs a factory-resetting
+official unlock. On UFS write-protected devices (such as Honor 600 Lite /
+MT6858), the tool patches the writable inactive slot, verifies AIDL
+`IBootControl` with 5 read-only probes before switching slots, and gives you
+the exact Fastboot commands to flash the main slot and switch straight back
+without booting Android on the other slot, keeping userdata intact.
 
 ### Can I flash the patched LK via `fastboot`?
 
