@@ -3,16 +3,16 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>Honor MTK Unlocker - Bootloader Unlock for Honor 90 Lite (CRT-NX1) &amp; Honor MediaTek Devices</title>
-  <meta name="description" content="Open-source bootloader unlock tool for Honor MediaTek devices including Honor 90 Lite (CRT-NX1), Honor X6b (JDY-LX2), and Magic8 Pro Air (LDY-AN00). Free Windows and Linux builds with LK patching, cert2 re-signing, automatic backups, and readback verification.">
-  <meta name="keywords" content="Honor MTK Unlocker, Honor 90 Lite bootloader unlock, CRT-NX1 unlock bootloader, Honor X6b JDY-LX2 bootloader unlock, MagicOS 9 unlock, MagicOS 10 unlock, Honor MediaTek unlock, MT6833, MT6768, LK patch">
+  <title>Honor MTK Unlocker - Bootloader Unlock for Honor 90 Lite, Honor 600 Lite (Dimensity 7100 Elite) &amp; Honor MediaTek Devices</title>
+  <meta name="description" content="Free open-source bootloader unlock tool for Honor MediaTek devices including Honor 90 Lite (CRT-NX1, Dimensity 6020), Honor 600 Lite (LNA-NX1, Dimensity 7100 Elite / MT6858, MagicOS 10 &amp; 11), Honor X6b (JDY-LX2, Helio G85), Honor X5c Plus (NLA-LX2P), and Magic8 Pro Air (LDY-AN00). Windows and Linux builds with LK patching, cert2 re-signing, automatic UFS write-protect bypass, backups, and readback verification.">
+  <meta name="keywords" content="Honor MTK Unlocker, Honor 600 Lite bootloader unlock, LNA-NX1 unlock bootloader, Dimensity 7100 Elite bootloader unlock, MT6858 unlock, MagicOS 11 unlock, Honor 90 Lite bootloader unlock, CRT-NX1 unlock bootloader, Dimensity 6020, Honor X6b JDY-LX2 bootloader unlock, Honor X5c Plus NLA-LX2P unlock, MagicOS 9 unlock, MagicOS 10 unlock, Honor MediaTek unlock, MT6833, MT6768, LK patch">
   <link rel="canonical" href="https://redminote11tech.github.io/honor-mtk-unlocker/">
 
   <meta name="google-site-verification" content="XQzbiqviYwg9h6GxOYpwBerOYmqF9Lkb7uZyp4lGoxs" />
 
   <meta property="og:type" content="website">
-  <meta property="og:title" content="Honor MTK Unlocker - Honor 90 Lite &amp; Honor MediaTek Bootloader Unlock">
-  <meta property="og:description" content="Open-source LK-only bootloader unlock tool for Honor 90 Lite (CRT-NX1), Honor X6b (JDY-LX2), and Magic8 Pro Air (LDY-AN00). Windows and Linux builds with automatic backups and readback verification.">
+  <meta property="og:title" content="Honor MTK Unlocker - Honor 90 Lite, Honor 600 Lite &amp; Honor MediaTek Bootloader Unlock">
+  <meta property="og:description" content="Free open-source LK-only bootloader unlock tool for Honor 90 Lite (CRT-NX1), Honor 600 Lite (LNA-NX1, Dimensity 7100 Elite / MagicOS 10 &amp; 11), Honor X6b (JDY-LX2), Honor X5c Plus (NLA-LX2P), and Magic8 Pro Air (LDY-AN00).">
   <meta property="og:url" content="https://redminote11tech.github.io/honor-mtk-unlocker/">
   <meta name="twitter:card" content="summary">
 
@@ -23,12 +23,12 @@
     "name": "Honor MTK Unlocker",
     "operatingSystem": "Windows, Linux",
     "applicationCategory": "UtilitiesApplication",
-    "softwareVersion": "0.1.0",
+    "softwareVersion": "0.1.5",
     "license": "https://www.gnu.org/licenses/gpl-3.0.html",
     "url": "https://redminote11tech.github.io/honor-mtk-unlocker/",
     "downloadUrl": "https://github.com/Redminote11tech/honor-mtk-unlocker/releases/latest",
     "codeRepository": "https://github.com/Redminote11tech/honor-mtk-unlocker",
-    "description": "Open-source bootloader unlock wizard (Flutter + Rust) for Honor MediaTek devices including Honor 90 Lite (CRT-NX1), Honor X6b (JDY-LX2), and Magic8 Pro Air (LDY-AN00).",
+    "description": "Free open-source bootloader unlock wizard (Flutter + Rust) for Honor MediaTek devices including Honor 90 Lite (CRT-NX1, Dimensity 6020), Honor 600 Lite (LNA-NX1, Dimensity 7100 Elite / MT6858, MagicOS 10 & 11), Honor X6b (JDY-LX2, Helio G85), Honor X5c Plus (NLA-LX2P), and Magic8 Pro Air (LDY-AN00).",
     "offers": {
       "@type": "Offer",
       "price": "0",
@@ -42,6 +42,22 @@
     "@context": "https://schema.org",
     "@type": "FAQPage",
     "mainEntity": [
+      {
+        "@type": "Question",
+        "name": "Can you unlock the Honor 600 Lite (LNA-NX1, Dimensity 7100 Elite / MT6858) bootloader on MagicOS 10 or MagicOS 11?",
+        "acceptedAnswer": {
+          "@type": "Answer",
+          "text": "Yes. Honor MTK Unlocker v0.1.5 is live-verified on Honor 600 Lite (LNA-NX1 / HNLNA-M1, MediaTek MT6858 / Dimensity 7100 Elite) running MagicOS 10 and MagicOS 11. Unlike BROM tools such as mtkclient, it uses temporary root over ADB to patch and cert2-resign the AArch64 LK partition, automatically handles UFS power-on write-protect via the inactive slot and 5-probe verified AIDL IBootControl slot switching, and keeps userdata intact."
+        }
+      },
+      {
+        "@type": "Question",
+        "name": "Does Honor MTK Unlocker wipe userdata?",
+        "acceptedAnswer": {
+          "@type": "Answer",
+          "text": "No. The tool only patches lk_a and lk_b and never triggers a factory-resetting official unlock. Even on UFS write-protected devices like Honor 600 Lite, you switch to Fastboot, flash the main slot, and switch straight back without booting Android on the other slot, so userdata stays intact."
+        }
+      },
       {
         "@type": "Question",
         "name": "Can I flash the patched LK via fastboot on a locked Honor device?",
@@ -376,9 +392,13 @@
       <h1>Unlock Your Honor MediaTek Bootloader Safely</h1>
       <p class="lead">
         <strong>Honor MTK Unlocker</strong> is a free, open-source bootloader unlock wizard for
-        <strong>Honor 90 Lite (CRT-NX1)</strong>, <strong>Honor X6b (JDY-LX2)</strong>, and
+        <strong>Honor 90 Lite (CRT-NX1, Dimensity 6020)</strong>,
+        <strong>Honor 600 Lite (LNA-NX1, Dimensity 7100 Elite / MT6858, MagicOS 10 &amp; 11)</strong>,
+        <strong>Honor X6b (JDY-LX2, Helio G85)</strong>,
+        <strong>Honor X5c Plus (NLA-LX2P)</strong>, and
         <strong>Magic8 Pro Air (LDY-AN00)</strong>. It backs up both LK slots, matches verified
-        firmware signatures, re-signs <code>cert2</code>, and verifies every write by SHA-256 readback.
+        firmware signatures, re-signs <code>cert2</code>, handles UFS write-protect automatically,
+        and verifies every write by SHA-256 readback without wiping userdata.
       </p>
       <div class="cta-row">
         <a class="btn btn-primary" href="https://github.com/Redminote11tech/honor-mtk-unlocker/releases/latest">
@@ -412,33 +432,33 @@
           <tbody>
             <tr>
               <td><strong>Honor 90 Lite</strong></td>
-              <td><code>CRT-NX1</code> / <code>CRT-N31</code> (MT6833)</td>
+              <td><code>CRT-NX1</code> / <code>CRT-N31</code> (Dimensity 6020 / MT6833)</td>
               <td>MagicOS 7.1 (<code>C431E2R2P2</code>)</td>
               <td><code>0x403c4</code> (Thumb-2 + cert2)</td>
             </tr>
             <tr>
               <td><strong>Honor 90 Lite</strong></td>
-              <td><code>CRT-NX1</code> / <code>HNCRT-M2</code> (MT6833)</td>
-              <td>MagicOS 9 (<code>C431E9R2P3</code>)</td>
+              <td><code>CRT-NX1</code> / <code>HNCRT-M2</code> (Dimensity 6020 / MT6833)</td>
+              <td>MagicOS 9 (<code>C431E9R2P3</code>, live-verified)</td>
               <td><code>0x4acc0</code> (Thumb-2 + cert2)</td>
             </tr>
             <tr>
+              <td><strong>Honor 600 Lite</strong></td>
+              <td><code>LNA-NX1</code> / <code>HNLNA-M1</code> (Dimensity 7100 Elite / MT6858)</td>
+              <td>MagicOS 10 / 11 (live-verified)</td>
+              <td><code>0x14398</code> (AArch64 + cert2 + UFS WP bypass)</td>
+            </tr>
+            <tr>
               <td><strong>Honor X6b</strong></td>
-              <td><code>JDY-LX2</code> / <code>HNJDY-M1</code> (MT6768)</td>
+              <td><code>JDY-LX2</code> / <code>HNJDY-M1</code> (Helio G85 / MT6768)</td>
               <td>MagicOS 10 (<code>10.0.0.175C636E5R2P1</code>)</td>
               <td><code>0x4cd90</code> (Thumb-2 + cert2)</td>
             </tr>
             <tr>
               <td><strong>Honor X5c Plus</strong></td>
-              <td><code>NLA-LX2P</code> / <code>HNNLA-M</code> (MT6768/MT6769)</td>
+              <td><code>NLA-LX2P</code> / <code>HNNLA-M</code> (Helio G81 / MT6768/MT6769)</td>
               <td>MagicOS 9 (<code>9.0.0.294</code>, pending live test)</td>
               <td><code>0x4c874</code> (Thumb-2 + cert2)</td>
-            </tr>
-            <tr>
-              <td><strong>Honor 600 Lite</strong></td>
-              <td><code>LNA-NX1</code> / <code>HNLNA-M1</code> (MT6858)</td>
-              <td>MagicOS 10 / 11 (live-verified)</td>
-              <td><code>0x14398</code> (AArch64 + cert2)</td>
             </tr>
             <tr>
               <td><strong>Honor Magic8 Pro Air</strong></td>
@@ -502,6 +522,20 @@
 
     <section id="faq">
       <h2>Frequently Asked Questions</h2>
+
+      <details>
+        <summary>Does this work on Honor 600 Lite (Dimensity 7100 Elite / MT6858) on MagicOS 10 &amp; 11?</summary>
+        <p>
+          Yes, it is live-verified on Honor 600 Lite (<code>LNA-NX1</code> / <code>HNLNA-M1</code>) running MagicOS 10 and MagicOS 11. Unlike BROM exploits (such as mtkclient) that are patched on newer chips, Honor MTK Unlocker patches and re-signs the AArch64 LK partition from Android via temporary root, and automatically bypasses UFS power-on write-protect using the writable inactive slot and 5-probe verified AIDL <code>IBootControl</code> slot switching.
+        </p>
+      </details>
+
+      <details>
+        <summary>Does this wipe userdata?</summary>
+        <p>
+          No. The tool only patches <code>lk_a</code> / <code>lk_b</code> and never runs a factory-resetting official unlock. Even on UFS write-protected devices like Honor 600 Lite, you boot straight to Fastboot, flash the main slot, and switch back without booting Android on the other slot, keeping userdata intact.
+        </p>
+      </details>
 
       <details>
         <summary>Can I flash the patched LK via fastboot?</summary>

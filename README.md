@@ -1,10 +1,10 @@
 # Honor MTK Unlocker
 
 Open your **Honor MediaTek** device's bootloader. Fully supported on:
-- **Honor 90 Lite** (`CRT-NX1` / `CRT-N31` / `HNCRT-M2`, MT6833) - MagicOS 7.1 & MagicOS 9 *(live-verified)*
-- **Honor 600 Lite** (`LNA-NX1` / `HNLNA-M1`, MT6858) - MagicOS 10 & MagicOS 11 *(live-verified, uses automatic UFS write-protect inactive-slot bypass)*
-- **Honor X6b** (`JDY-LX2` / `JDY-L52` / `HNJDY-M1`, MT6768) - MagicOS 10
-- **Honor X5c Plus** (`NLA-LX2P` / `HNNLA-M`, MT6768/MT6769) - MagicOS 9 *(signature & preloader verified, pending live device test)*
+- **Honor 90 Lite** (`CRT-NX1` / `CRT-N31` / `HNCRT-M2`, Dimensity 6020 / MT6833) - MagicOS 7.1 & MagicOS 9 *(live-verified)*
+- **Honor 600 Lite** (`LNA-NX1` / `HNLNA-M1`, Dimensity 7100 Elite / MT6858) - MagicOS 10 & MagicOS 11 *(live-verified, uses automatic UFS write-protect inactive-slot bypass)*
+- **Honor X6b** (`JDY-LX2` / `JDY-L52` / `HNJDY-M1`, Helio G85 / MT6768) - MagicOS 10
+- **Honor X5c Plus** (`NLA-LX2P` / `HNNLA-M`, Helio G81 / MT6768/MT6769) - MagicOS 9 *(signature & preloader verified, pending live device test)*
 - **Honor Magic8 Pro Air** (`LDY-AN00` / `HNLDY-M`, MT6993) - MagicOS 10
 
 Every other Honor MediaTek device can produce a read-only support pack so new
@@ -140,11 +140,11 @@ its own directory before falling back to `PATH`.
 
 | Device / Build | LK patch site | Original bytes | Replacement |
 |---|---|---|---|
-| Honor 90 Lite — MagicOS 7.1 (`C431E2R2P2`, MT6833) | `0x403c4` | `ff f7 b2 ff` | `01 20 00 bf` |
-| Honor 90 Lite — MagicOS 9 (`C431E9R2P3`, MT6833) | `0x4acc0` | `05 46 40 b3` | `01 25 00 bf` |
-| Honor X6b — MagicOS 10 (`JDY-LX2`, `10.0.0.175C636E5R2P1`, MT6768) | `0x4cd90` | `05 46 40 b3` | `01 25 00 bf` |
-| Honor X5c Plus — MagicOS 9 (`NLA-LX2P`, `9.0.0.294(C185E7R103P1)`, MT6768/MT6769, pending live test) | `0x4c874` | `05 46 40 b3` | `01 25 00 bf` |
-| Honor 600 Lite — MagicOS 10/11 (`LNA-NX1` / `HNLNA-M1`, MT6858, AArch64, live-verified) | `0x14398` | `bb ff ff 97` | `20 00 80 52` |
+| Honor 90 Lite — MagicOS 7.1 (`C431E2R2P2`, Dimensity 6020 / MT6833) | `0x403c4` | `ff f7 b2 ff` | `01 20 00 bf` |
+| Honor 90 Lite — MagicOS 9 (`C431E9R2P3`, Dimensity 6020 / MT6833) | `0x4acc0` | `05 46 40 b3` | `01 25 00 bf` |
+| Honor 600 Lite — MagicOS 10/11 (`LNA-NX1` / `HNLNA-M1`, Dimensity 7100 Elite / MT6858, AArch64, live-verified) | `0x14398` | `bb ff ff 97` | `20 00 80 52` |
+| Honor X6b — MagicOS 10 (`JDY-LX2`, `10.0.0.175C636E5R2P1`, Helio G85 / MT6768) | `0x4cd90` | `05 46 40 b3` | `01 25 00 bf` |
+| Honor X5c Plus — MagicOS 9 (`NLA-LX2P`, `9.0.0.294(C185E7R103P1)`, Helio G81 / MT6768/MT6769, pending live test) | `0x4c874` | `05 46 40 b3` | `01 25 00 bf` |
 | Magic8 Pro Air — MagicOS 10 (`LDY-AN00`, MT6993) | `0x156a4` (8 sites) | `b8 ff ff 97` | `20 00 80 52` |
 
 The MagicOS 7.1, 9, and Honor X6b MagicOS 10 patches are single-site Thumb-2
