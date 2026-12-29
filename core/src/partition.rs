@@ -76,9 +76,8 @@ pub fn resolve_preloader(session: &RootSession) -> Result<String, String> {
     Err("preloader partition not found (looked for preloader_a/_b/preloader)".to_string())
 }
 
-/// Chunk size for channel I/O. A single base64 argument must stay far below
-/// the Linux per-argument limit (MAX_ARG_STRLEN = 128 KiB) - 90 KiB raw
-/// payload arrives as a ~123 KiB argument, leaving headroom.
+/// Chunk size for channel reads (`dd | base64`). Only the short `dd` command
+/// (~80 bytes) goes on the command line; stdout has no Windows cmdline limit.
 pub const CHUNK_BYTES: u64 = 48 * 1024;
 /// Read `blocks` 4096-byte blocks from a block device through the root
 /// channel, in bounded chunks.
@@ -144,30 +143,47 @@ pub fn read_partition(session: &RootSession, path: &str, max_mb: u64) -> Result<
     read_blocks(session, path, blocks)
 }
 
-/// Write bytes to a block device through the root channel, in bounded chunks
-/// using `dd seek=... conv=notrunc` so writes land at the exact block offset
-/// on real `/dev/block/*` devices (unlike `>>`, which seeks to EOF on block
-/// devices).
-pub fn write_bytes(session: &RootSession, path: &str, data: &[u8]) -> Result<(), String> {
-    let mut offset: usize = 0;
-    while offset < data.len() {
-        let end = (offset + CHUNK_BYTES as usize).min(data.len());
-        let chunk = &data[offset..end];
-        let b64 = base64::engine::general_purpose::STANDARD.encode(chunk);
-        let seek_blocks = (offset as u64) / BLOCK_SIZE;
-        let marker = format!("WROTE_{seek_blocks}");
-        let cmd = format!(
-            "printf '%s' '{b64}' | base64 -d | dd of={path} bs={BLOCK_SIZE} seek={seek_blocks} conv=notrunc 2>/dev/null && echo {marker}"
-        );
-        let out = session.exec(&cmd)?;
-        if !out.contains(&marker) {
-            return Err(format!(
-                "write to {path} at 0x{offset:x} did not confirm ({marker}; out: {out})"
-            ));
-        }
-        offset = end;
+fn remote_stage_path() -> String {
+    let cmd = crate::device::cmd_file();
+    if let Some((dir, _)) = cmd.rsplit_once('/') {
+        format!("{dir}/.honor_stage.bin")
+    } else {
+        "/data/local/tmp/.honor_stage.bin".to_string()
     }
-    let _ = session.exec("sync");
+}
+
+/// Write bytes to a block device through the root channel.
+///
+/// Stages the payload via `adb push` to `/data/local/tmp/.honor_stage.bin` and
+/// writes it in a single `dd ... conv=notrunc` pass + `sync`. This avoids
+/// Windows's 32,767-character `CreateProcessW` command-line limit (`os error
+/// 206`) and is far faster and safer than hundreds of chunked shell calls.
+pub fn write_bytes(session: &RootSession, path: &str, data: &[u8]) -> Result<(), String> {
+    let ts = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_nanos())
+        .unwrap_or(0);
+    let local_tmp = std::env::temp_dir().join(format!("honor-stage-{ts}.bin"));
+    std::fs::write(&local_tmp, data)
+        .map_err(|e| format!("cannot write local staging file: {e}"))?;
+
+    let remote_stage = remote_stage_path();
+    let push_res = session.adb.push(&local_tmp, &remote_stage);
+    let _ = std::fs::remove_file(&local_tmp);
+    push_res?;
+
+    let cmd = format!(
+        "dd if={remote_stage} of={path} bs={BLOCK_SIZE} conv=notrunc 2>/dev/null && sync && rm -f {remote_stage} && echo WROTE_OK"
+    );
+    let res = session.exec(&cmd);
+    if res.is_err() {
+        let _ = session.adb.shell(&format!("rm -f {remote_stage}"));
+    }
+    let out = res?;
+    if !out.contains("WROTE_OK") {
+        let _ = session.adb.shell(&format!("rm -f {remote_stage}"));
+        return Err(format!("write to {path} did not confirm (out: {out})"));
+    }
     Ok(())
 }
 

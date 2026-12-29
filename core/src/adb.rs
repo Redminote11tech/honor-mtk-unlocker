@@ -329,6 +329,12 @@ impl Adb {
         Ok(())
     }
 
+    pub fn push(&self, local: &Path, remote: &str) -> Result<(), String> {
+        let local_str = local.to_string_lossy();
+        self.run(&["push", &local_str, remote])?;
+        Ok(())
+    }
+
     /// Resolve the launcher activity for a package, e.g. `com.example/.Main`.
     pub fn resolve_launcher(&self, pkg: &str) -> Result<String, String> {
         let out = self.shell(&format!(

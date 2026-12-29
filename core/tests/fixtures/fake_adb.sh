@@ -26,6 +26,10 @@ case "${1:-}" in
   install)
     exit 0
     ;;
+  push)
+    cp "$2" "$3"
+    exit 0
+    ;;
   shell)
     shift
     cmd="$*"
