@@ -400,7 +400,11 @@ class _WizardScreenState extends State<WizardScreen>
       _apkPath = p;
     }
 
-    await _backend.call('root_prepare', {'apk': _apkPath});
+    final prep = await _backend.call('root_prepare', {'apk': _apkPath});
+    if (prep['already_root'] == true) {
+      _done('dfroot', 'Root already active (uid 0)');
+      return;
+    }
     await _notice(
       title: 'Notice',
       body: 'Click launch root.',
@@ -409,19 +413,31 @@ class _WizardScreenState extends State<WizardScreen>
 
     var rooted = false;
     for (var attempt = 0; attempt < 3 && !rooted; attempt++) {
+      _begin('dfroot', 'DFRoot',
+          'Waiting for root channel (attempt ${attempt + 1}/3)…');
       try {
         await _backend.call('root_wait');
         rooted = true;
-      } catch (_) {
+      } catch (e) {
         if (attempt < 2) {
-          await _notice(
-            title: 'Notice',
-            body: 'Root not achieved yet - tap LAUNCH ROOT again.',
+          final retry = await _notice(
+            title: 'Root not achieved yet',
+            body: 'Tap LAUNCH ROOT in DFRoot on your phone, then click Retry '
+                '(or Cancel to stop waiting).\n\nDetails: $e',
+            ok: 'Retry',
+            cancel: 'Cancel',
           );
+          if (retry != true) {
+            _fail('dfroot', 'Temp root cancelled');
+            throw StateError('Temp root cancelled by user.');
+          }
+        } else {
+          _fail('dfroot', 'Temp root timed out');
         }
       }
     }
     if (!rooted) {
+      _fail('dfroot', 'Temp root could not be achieved after 3 attempts');
       throw StateError('Temp root could not be achieved after 3 attempts.');
     }
     _done('dfroot', 'Root verified (uid 0)');

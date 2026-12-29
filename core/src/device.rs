@@ -17,10 +17,21 @@ pub const CMD_FILE: &str = "/data/local/tmp/cmd";
 pub const OUT_FILE: &str = "/data/local/tmp/out";
 pub const MAX_READY_WAIT_S: u64 = 300;
 
-#[derive(Debug)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum RootChannel {
+    /// `adb shell` already executes as uid 0 (e.g. `adb root` / userdebug).
+    DirectAdb,
+    /// Existing root via `su` (Magisk, KernelSU, APatch).
+    Su,
+    /// Temporary root via DFRoot `/data/local/tmp/cmd` <-> `/data/local/tmp/out`.
+    DfRoot,
+}
+
+#[derive(Debug, Clone)]
 pub struct RootSession {
     pub adb: Adb,
     pub serial: String,
+    pub channel: RootChannel,
 }
 
 /// Overridable for hermetic tests (HONOR_CMD_FILE / HONOR_OUT_FILE).
@@ -164,6 +175,7 @@ pub fn prepare_dfroot(adb: &Adb, serial: &str, apk_path: &str) -> Result<RootSes
     let s = RootSession {
         adb: adb.clone(),
         serial: serial.to_string(),
+        channel: RootChannel::DfRoot,
     };
 
     // 1. clear the DFRoot gate; it refuses when persist.log.tag starts with 'S'.
@@ -182,13 +194,16 @@ pub fn prepare_dfroot(adb: &Adb, serial: &str, apk_path: &str) -> Result<RootSes
         s.adb.install_apk(apk_path)?;
     }
 
-    // 3. launch the app and attempt to auto-tap "Launch root". If the tap
+    // 3. clear stale cmd/out files BEFORE launching DFRoot so we never race
+    // with the exploit daemon starting up.
+    s.adb
+        .shell(&format!("rm -f {} {}", out_file(), cmd_file()))?;
+
+    // 4. launch the app and attempt to auto-tap "Launch root". If the tap
     // misses (delayed UI, different layout), the manual prompt remains.
     let launcher = s.adb.resolve_launcher(DFROOT_PKG)?;
     s.adb.start_launcher(&launcher)?;
     auto_tap_launch_root(&s.adb);
-    s.adb
-        .shell(&format!("rm -f {} {}", out_file(), cmd_file()))?;
     Ok(s)
 }
 
@@ -230,39 +245,91 @@ pub fn wait_for_root(session: &RootSession, deadline_secs: u64) -> Result<(), St
 }
 
 impl RootSession {
-    /// Bring up the DFRoot channel. Returns once `uid=0(root)` is confirmed.
+    /// Detect if the device already has root via `adb root` (`uid=0` shell) or
+    /// `su` (Magisk, KernelSU, APatch), so we can skip DFRoot completely.
+    pub fn detect_existing(adb: Adb, serial: String) -> Option<RootSession> {
+        if adb
+            .shell("id")
+            .map(|o| o.contains("uid=0(root)"))
+            .unwrap_or(false)
+        {
+            return Some(RootSession {
+                adb,
+                serial,
+                channel: RootChannel::DirectAdb,
+            });
+        }
+        if adb
+            .shell("su -c id 2>/dev/null")
+            .map(|o| o.contains("uid=0(root)"))
+            .unwrap_or(false)
+        {
+            return Some(RootSession {
+                adb,
+                serial,
+                channel: RootChannel::Su,
+            });
+        }
+        None
+    }
+
+    /// Bring up a root channel. Uses existing `adb root` / `su` if present;
+    /// otherwise falls back to DFRoot and waits until `uid=0(root)` is confirmed.
     pub fn bring_up(adb: Adb, serial: String, apk_path: &str) -> Result<RootSession, String> {
+        if let Some(existing) = Self::detect_existing(adb.clone(), serial.clone()) {
+            return Ok(existing);
+        }
         let s = prepare_dfroot(&adb, &serial, apk_path)?;
         wait_for_root(&s, MAX_READY_WAIT_S)?;
         Ok(s)
     }
 
-    /// Run a single command through the root channel and return its stdout.
-    /// Appends a unique EOF sentinel so we never read a partially written
-    /// output file while the command is still running.
+    /// Run a single command through the active root channel and return its stdout.
     pub fn exec(&self, cmd: &str) -> Result<String, String> {
-        self.adb.shell(&format!("rm -f {}", out_file()))?;
-        let sentinel = format!("__HONOR_EOF_{}__", rand_suffix());
-        let wrapped = format!("{cmd}\necho {sentinel}");
-        let b64 =
-            base64::Engine::encode(&base64::engine::general_purpose::STANDARD, wrapped.as_bytes());
-        self.adb
-            .shell(&format!("echo {b64} | base64 -d > {}", cmd_file()))?;
-        for _ in 0..60 {
-            let ls = self
-                .adb
-                .shell(&format!("ls {} 2>/dev/null", out_file()))
-                .unwrap_or_default();
-            if ls.trim() == out_file() {
-                let out = self.adb.shell(&format!("cat {}", out_file()))?;
-                let normalized = out.replace("\r\n", "\n");
-                if let Some(pos) = normalized.rfind(&sentinel) {
-                    return Ok(normalized[..pos].trim_end().to_string());
-                }
+        match self.channel {
+            RootChannel::DirectAdb => {
+                let b64 =
+                    base64::Engine::encode(&base64::engine::general_purpose::STANDARD, cmd.as_bytes());
+                let out = self
+                    .adb
+                    .shell(&format!("echo {b64} | base64 -d | sh"))?;
+                Ok(out.replace("\r\n", "\n").trim_end().to_string())
             }
-            thread::sleep(Duration::from_secs(1));
+            RootChannel::Su => {
+                let b64 =
+                    base64::Engine::encode(&base64::engine::general_purpose::STANDARD, cmd.as_bytes());
+                let out = self
+                    .adb
+                    .shell(&format!("echo {b64} | base64 -d | su -c sh"))?;
+                Ok(out.replace("\r\n", "\n").trim_end().to_string())
+            }
+            RootChannel::DfRoot => {
+                self.adb.shell(&format!("rm -f {}", out_file()))?;
+                let sentinel = format!("__HONOR_EOF_{}__", rand_suffix());
+                let wrapped = format!("{cmd}\necho {sentinel}");
+                let b64 = base64::Engine::encode(
+                    &base64::engine::general_purpose::STANDARD,
+                    wrapped.as_bytes(),
+                );
+                self.adb
+                    .shell(&format!("echo {b64} | base64 -d > {}", cmd_file()))?;
+                for _ in 0..60 {
+                    let ls = self
+                        .adb
+                        .shell(&format!("ls {} 2>/dev/null", out_file()))
+                        .unwrap_or_default();
+                    if ls.trim() == out_file() {
+                        let out = self.adb.shell(&format!("cat {}", out_file()))?;
+                        let normalized = out.replace("\r\n", "\n");
+                        if let Some(pos) = normalized.rfind(&sentinel) {
+                            return Ok(normalized[..pos].trim_end().to_string());
+                        }
+                    }
+                    thread::sleep(Duration::from_secs(1));
+                }
+                Err("timed out waiting for root channel output".to_string())
+            }
         }
-        Err("timed out waiting for root channel output".to_string())
     }
 
     pub fn is_root(&self) -> bool {

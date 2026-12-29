@@ -50,7 +50,11 @@ fn make_response(id: u64, ok: bool, result: Option<Value>, error: Option<String>
 
 struct Server {
     adb: Adb,
+    /// Verified active root session (DirectAdb, Su, or confirmed DfRoot).
     session: Option<RootSession>,
+    /// Unverified DFRoot session created by `root_prepare`; promoted to
+    /// `session` only after `root_wait` confirms uid 0.
+    pending_session: Option<RootSession>,
     outdir: PathBuf,
 }
 
@@ -379,16 +383,28 @@ impl Server {
             .ok_or_else(|| "not rooted yet; run 'root' first".to_string())
     }
 
-    fn cmd_check(&self, id: u64) -> Value {
+    fn cmd_check(&mut self, id: u64) -> Value {
         match self.adb.single_device() {
             Ok(serial) => match collect_device_info(&self.adb, &serial) {
                 Ok(mut info) => {
                     info.bootloader_unlocked =
                         info.flash_locked.as_deref().map(|v| v.trim() == "0");
+                    // Auto-detect existing root (`adb root` or `su`) so rooted
+                    // devices skip DFRoot completely.
+                    if self.session.is_none() {
+                        if let Some(existing) =
+                            RootSession::detect_existing(self.adb.clone(), serial.clone())
+                        {
+                            self.session = Some(existing);
+                        }
+                    }
                     info.root_present = match &self.session {
                         Some(s) => s.is_root(),
                         None => false,
                     };
+                    if !info.root_present {
+                        self.session = None;
+                    }
                     make_response(id, true, Some(serde_json::to_value(&info).unwrap()), None)
                 }
                 Err(e) => make_response(id, false, None, Some(e)),
@@ -434,28 +450,57 @@ impl Server {
     }
 
     fn cmd_root_prepare(&mut self, id: u64, apk: String) -> Value {
-        if apk.is_empty() {
-            return make_response(id, false, None, Some("apk arg required".into()));
-        }
         match self.adb.single_device() {
-            Ok(serial) => match crate::device::prepare_dfroot(&self.adb, &serial, &apk) {
-                Ok(session) => {
-                    self.session = Some(session);
-                    make_response(id, true, Some(json!({"prepared": true})), None)
+            Ok(serial) => {
+                // If the device already has root (`adb root` or `su`), use it
+                // directly without launching DFRoot.
+                if let Some(existing) =
+                    RootSession::detect_existing(self.adb.clone(), serial.clone())
+                {
+                    self.session = Some(existing);
+                    self.pending_session = None;
+                    return make_response(
+                        id,
+                        true,
+                        Some(json!({"prepared": true, "already_root": true})),
+                        None,
+                    );
                 }
-                Err(e) => make_response(id, false, None, Some(e)),
-            },
+                if apk.is_empty() {
+                    return make_response(id, false, None, Some("apk arg required".into()));
+                }
+                match crate::device::prepare_dfroot(&self.adb, &serial, &apk) {
+                    Ok(session) => {
+                        self.pending_session = Some(session);
+                        make_response(
+                            id,
+                            true,
+                            Some(json!({"prepared": true, "already_root": false})),
+                            None,
+                        )
+                    }
+                    Err(e) => make_response(id, false, None, Some(e)),
+                }
+            }
             Err(e) => make_response(id, false, None, Some(e)),
         }
     }
 
-    fn cmd_root_wait(&self, id: u64) -> Value {
-        let session = match self.session() {
-            Ok(s) => s,
-            Err(e) => return make_response(id, false, None, Some(e)),
+    fn cmd_root_wait(&mut self, id: u64) -> Value {
+        if let Some(s) = &self.session {
+            if s.is_root() {
+                return make_response(id, true, Some(json!({"root": true})), None);
+            }
+        }
+        let pending = match self.pending_session.as_ref() {
+            Some(s) => s,
+            None => return make_response(id, false, None, Some("run 'root_prepare' first".into())),
         };
-        match crate::device::wait_for_root(session, 120) {
-            Ok(_) => make_response(id, true, Some(json!({"root": true})), None),
+        match crate::device::wait_for_root(pending, 45) {
+            Ok(_) => {
+                self.session = self.pending_session.take();
+                make_response(id, true, Some(json!({"root": true})), None)
+            }
             Err(e) => make_response(id, false, None, Some(e)),
         }
     }
@@ -647,6 +692,7 @@ pub fn serve(outdir: PathBuf) -> Result<(), String> {
     let mut server = Server {
         adb: Adb::default(),
         session: None,
+        pending_session: None,
         outdir,
     };
     for line in stdin.lock().lines() {
