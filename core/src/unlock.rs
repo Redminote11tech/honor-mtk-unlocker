@@ -274,12 +274,19 @@ pub fn execute(
 
         // Re-sign cert2 so the patched LK passes preloader verification when
         // seccfg is locked (the cert2 hashes covered the stock bytes).
+        // LDY-AN00 already re-signs cert2 inside `lk::patch`; for all other
+        // variants, refuse to write if cert2 was not re-signed (prevents
+        // silently flashing an unsigned LK that preloader will reject).
         let signed = lk::re_sign_cert2(&patched)?;
         let mut write_data = if signed != patched {
             notes.push(format!("{name} cert2 re-signed"));
             signed
-        } else {
+        } else if variant == crate::model::FpVariant::Magicos10Ldy {
             patched
+        } else {
+            return Err(format!(
+                "refusing to write {name}: cert2 was not re-signed (cert2 partition missing or unrecognized)"
+            ));
         };
         // Pad back to the original partition size so the readback of the full
         // partition matches what we wrote. Refuse if re-signing grew past the

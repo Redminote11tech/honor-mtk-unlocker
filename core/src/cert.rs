@@ -168,8 +168,23 @@ impl Partition {
         })
     }
 
+    pub fn cert2_index(&self) -> Option<usize> {
+        if let Some(idx) = self
+            .certs
+            .iter()
+            .position(|c| c.header.name.starts_with("cert2"))
+        {
+            return Some(idx);
+        }
+        if self.certs.len() > 1 {
+            Some(1)
+        } else {
+            None
+        }
+    }
+
     pub fn cert2(&self) -> Option<&Partition> {
-        self.certs.get(1)
+        self.cert2_index().and_then(|i| self.certs.get(i))
     }
 
     pub fn compute_hashes(&self) -> ([u8; 32], [u8; 32]) {
@@ -409,11 +424,24 @@ pub fn build_hash_override_block(
     header_hash: &[u8; 32],
     image_hash: &[u8; 32],
 ) -> Result<Vec<u8>, String> {
+    if cert2.first() != Some(&0x30) {
+        return Err(format!(
+            "unexpected cert2 leading byte 0x{:02x} (expected DER SEQUENCE 0x30); refusing to build override",
+            cert2.first().copied().unwrap_or(0)
+        ));
+    }
     let outer = der_contents(cert2).ok_or("not a DER SEQUENCE")?;
     let tbs_tlv = child_tlv(outer, 0).ok_or("TBS missing")?;
     let tbs = der_contents(&tbs_tlv).ok_or("TBS contents missing")?;
     let header_oid = child_tlv(tbs, 13).ok_or("header OID missing")?;
     let image_oid = child_tlv(tbs, 9).ok_or("image OID missing")?;
+    if header_oid.first() != Some(&0x06) || image_oid.first() != Some(&0x06) {
+        return Err(format!(
+            "unexpected DER tag in cert2 TBS (header_oid=0x{:02x}, image_oid=0x{:02x}, expected 0x06 OID); refusing to build corrupt override",
+            header_oid.first().copied().unwrap_or(0),
+            image_oid.first().copied().unwrap_or(0)
+        ));
+    }
     let mut content = Vec::new();
     content.extend_from_slice(&header_oid);
     content.extend(der_bitstring(header_hash));

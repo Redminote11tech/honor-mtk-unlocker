@@ -469,13 +469,14 @@ pub fn re_sign_cert2(data: &[u8]) -> Result<Vec<u8>, String> {
         crate::cert::Image::parse(data).map_err(|e| format!("LK container parse failed: {e}"))?;
     let mut changed = false;
     for part in image.partitions.iter_mut() {
-        let Some(cert2) = part.cert2().cloned() else {
+        let Some(c2_idx) = part.cert2_index() else {
             continue;
         };
+        let cert2 = part.certs[c2_idx].clone();
         let (hh, ih) = part.compute_hashes();
         if !crate::cert::cert2_matches(&cert2.data, &hh, &ih) {
             let ov = crate::cert::cert2_override(&cert2.data, &hh, &ih)?;
-            crate::cert::set_cert2_data(&mut part.certs[1], ov);
+            crate::cert::set_cert2_data(&mut part.certs[c2_idx], ov);
             changed = true;
         }
     }
