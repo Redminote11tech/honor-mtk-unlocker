@@ -82,54 +82,45 @@ makepkg -si
 Or install a release package with pacman:
 
 ```bash
-sudo pacman -U honor-mtk-unlocker-0.1.0-22-x86_64.pkg.tar.zst
+sudo pacman -U honor-mtk-unlocker-0.1.6-1-x86_64.pkg.tar.zst
 ```
 
 Launch "Honor MTK Unlocker" from your application menu.
 
 ### Build from source
 
-Requirements: Rust, Flutter (Linux desktop), cmake, ninja, clang, pkg-config, gtk3.
+Requirements: Rust (stable).
 
 ```bash
-cd core
+cd gui
 cargo build --release
-
-cd ../ui
-flutter pub get
-flutter build linux --release
-export HONOR_MTK_UNLOCKER_BIN=$PWD/../core/target/release/honor_mtk_unlocker
-flutter run -d linux
+./target/release/honor-mtk-unlocker
 ```
 
 ### Headless CLI
 
 ```bash
-honor_mtk_unlocker check
-honor_mtk_unlocker root ./vendor/DFRoot.apk
-honor_mtk_unlocker unlock --out ./backup --danger-do-it --apk ./vendor/DFRoot.apk
-honor_mtk_unlocker support-pack --out ./support --apk ./vendor/DFRoot.apk
+cd core
+cargo build --release
+./target/release/honor_mtk_unlocker check
+./target/release/honor_mtk_unlocker root ./vendor/DFRoot.apk
+./target/release/honor_mtk_unlocker unlock --out ./backup --danger-do-it --apk ./vendor/DFRoot.apk
+./target/release/honor_mtk_unlocker support-pack --out ./support --apk ./vendor/DFRoot.apk
 ```
 
 ### Windows
 
-Requirements: Rust (MSVC toolchain), Flutter (Windows desktop), Visual Studio
-desktop C++ workload.
+Requirements: Rust (stable).
 
 ```powershell
-cd core
+cd gui
 cargo build --release
-
-cd ..\ui
-flutter pub get
-flutter build windows --release
-$env:HONOR_MTK_UNLOCKER_BIN = "$PWD\..\core\target\release\honor_mtk_unlocker.exe"
-flutter run -d windows
+.\target\release\honor-mtk-unlocker.exe
 ```
 
-The Windows release zip from GitHub Actions bundles `honor_mtk_unlocker.exe`,
-`honor_mtk_core.exe`, `DFRoot.apk`, and Google's official `adb.exe` +
-`AdbWinApi.dll` + `AdbWinUsbApi.dll` so it works out of the box.
+You can also cross-compile the Windows `.exe` and zip directly from Linux using `./scripts/build-windows.sh` (requires `zig` or `mingw-w64-gcc` + `rustup target add x86_64-pc-windows-gnu`).
+
+The Windows release zip bundles the single standalone `honor-mtk-unlocker.exe`, `DFRoot.apk`, and Google's official `adb.exe` + `AdbWinApi.dll` + `AdbWinUsbApi.dll` so it works out of the box with zero extra DLLs or sidecar processes.
 
 If building from source without `adb` on `PATH`, run
 `honor_mtk_unlocker.exe fetch-adb` once, or click **Get adb** in the app, to
@@ -191,8 +182,9 @@ available). Once the patched LK is written and you reboot, fastboot reports
 ## Repository layout
 
 ```
-core/       Rust core: parsing, patching, adb, wizard backend, tests
-ui/         Flutter app, Material 3
+core/       Rust core library + headless CLI: parsing, patching, adb, unlock, tests
+gui/        Single-binary cross-platform Rust + egui desktop app (Linux & Windows)
+scripts/    Local Windows cross-compile script (build-windows.sh)
 packaging/  CachyOS / Arch PKGBUILD
 vendor/     DFRoot.apk (third party, see below)
 ```

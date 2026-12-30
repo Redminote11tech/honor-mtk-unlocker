@@ -1,0 +1,25 @@
+[package]
+name = "honor_mtk_unlocker_gui"
+version = "0.1.6"
+edition = "2021"
+description = "Honor MTK Unlocker - Single-binary native GUI (egui + honor_core)"
+license = "GPL-3.0-or-later"
+
+[[bin]]
+name = "honor-mtk-unlocker"
+path = "src/main.rs"
+
+[dependencies]
+honor_core = { path = "../core" }
+eframe = { version = "0.31", default-features = false, features = [
+  "default_fonts",
+  "glow",
+  "wayland",
+  "x11",
+] }
+serde_json = "1"
+
+[profile.release]
+panic = "abort"
+strip = true
+lto = "thin"

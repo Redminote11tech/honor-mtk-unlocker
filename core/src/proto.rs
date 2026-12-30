@@ -58,12 +58,12 @@ struct Server {
     outdir: PathBuf,
 }
 
-#[derive(Serialize)]
+#[derive(Debug, Serialize)]
 pub struct DumpFileEntry {
-    name: String,
-    size: usize,
-    sha256: String,
-    saved_as: String,
+    pub name: String,
+    pub size: usize,
+    pub sha256: String,
+    pub saved_as: String,
 }
 
 /// Device identity fields used to write a PR support pack.
@@ -112,6 +112,7 @@ fn now_iso8601() -> String {
     format!("{secs} (unix seconds)")
 }
 
+#[derive(Debug)]
 pub struct SupportPackResult {
     pub dir: PathBuf,
     pub manifest: PathBuf,
