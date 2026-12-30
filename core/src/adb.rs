@@ -164,7 +164,8 @@ fn summarize_args(args: &[&str]) -> String {
         .iter()
         .map(|a| {
             if a.len() > 160 {
-                format!("{}…({} bytes)", &a[..120], a.len())
+                let prefix: String = a.chars().take(120).collect();
+                format!("{prefix}…({} bytes)", a.len())
             } else {
                 (*a).to_string()
             }
@@ -326,7 +327,8 @@ impl Adb {
 
     pub fn is_package_installed(&self, pkg: &str) -> Result<bool, String> {
         let out = self.shell(&format!("pm list packages {pkg}"))?;
-        Ok(out.contains(&format!("package:{pkg}")))
+        let exact = format!("package:{pkg}");
+        Ok(out.lines().any(|l| l.trim() == exact))
     }
 
     pub fn install_apk(&self, apk_path: &str) -> Result<(), String> {

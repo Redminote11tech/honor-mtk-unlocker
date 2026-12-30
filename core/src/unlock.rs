@@ -240,7 +240,12 @@ pub fn execute(
     let mut inactive_written = false;
 
     for (name, (path, data)) in slots {
-        backups.push(save(outdir, &format!("{name}-original.bin"), &data)?);
+        let orig_path = outdir.join(format!("{name}-original.bin"));
+        if orig_path.exists() {
+            backups.push(orig_path.display().to_string());
+        } else {
+            backups.push(save(outdir, &format!("{name}-original.bin"), &data)?);
+        }
         let orig_sha = lk::sha256(&data);
 
         let variant = match lk::identify(&data) {
@@ -277,7 +282,15 @@ pub fn execute(
             patched
         };
         // Pad back to the original partition size so the readback of the full
-        // partition matches what we wrote.
+        // partition matches what we wrote. Refuse if re-signing grew past the
+        // partition boundary.
+        if write_data.len() > data.len() {
+            return Err(format!(
+                "{name} patched image ({} bytes) exceeds partition size ({} bytes); refusing to write",
+                write_data.len(),
+                data.len()
+            ));
+        }
         if write_data.len() < data.len() {
             write_data.resize(data.len(), 0);
         }
@@ -325,7 +338,6 @@ pub fn execute(
             }
         }
         write_res?;
-        writes.push(name.into());
 
         progress(ProgressEvent::Stage {
             stage: format!("verify-{name}"),
@@ -365,6 +377,7 @@ pub fn execute(
                 "{name} readback mismatch after write (expected {sha256_after}, got {actual_sha}), restore backups"
             ));
         }
+        writes.push(name.into());
         if name != active_name {
             inactive_written = true;
         }

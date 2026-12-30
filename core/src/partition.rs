@@ -14,7 +14,7 @@ pub fn discover(session: &RootSession) -> Result<Vec<PartitionInfo>, String> {
         std::env::var("HONOR_BYNAME_DIR").unwrap_or_else(|_| "/dev/block/by-name".to_string());
     let byname = session.exec(&format!(
         "for f in {byname_dir}/*; do b=$(basename $f); t=$(readlink -f $f); \
-         [ -e \"$t\" ] && echo \"$b $t\"; done"
+         [ -e \"$t\" ] && echo \"$b $t\"; done; true"
     ))?;
 
     let mut out = Vec::new();
@@ -109,6 +109,9 @@ pub fn read_blocks(session: &RootSession, path: &str, blocks: u64) -> Result<Vec
         }
         out.extend_from_slice(&bytes);
         done += bytes.len() as u64;
+        if (bytes.len() as u64) < take {
+            break;
+        }
     }
     Ok(out)
 }
@@ -174,7 +177,7 @@ pub fn write_bytes(session: &RootSession, path: &str, data: &[u8]) -> Result<(),
 
     let cmd = format!(
         "blockdev --setrw {path} 2>/dev/null || true; \
-         dd if={remote_stage} of={path} bs={BLOCK_SIZE} conv=notrunc,fsync && sync && rm -f {remote_stage} && echo WROTE_OK"
+         dd if={remote_stage} of={path} bs={BLOCK_SIZE} conv=notrunc,fsync 2>&1 && sync && rm -f {remote_stage} && echo WROTE_OK"
     );
     let res = session.exec(&cmd);
     if res.is_err() {

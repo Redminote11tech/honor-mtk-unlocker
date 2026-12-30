@@ -192,15 +192,15 @@ fn cmd_unlock_plan(args: &[String]) -> Result<(), String> {
 }
 
 fn cmd_unlock(args: &[String]) -> Result<(), String> {
-    let session = rooted(args)?;
-    let out = outdir(args);
-    if opt(args, "--danger-do-it").is_none() {
+    if !args.iter().any(|a| a == "--danger-do-it") {
         return Err(
             "refusing: this writes partitions. Pass --danger-do-it to confirm the \
              OTA/relock warnings have been read."
                 .into(),
         );
     }
+    let session = rooted(args)?;
+    let out = outdir(args);
     let report = unlock::execute(&session, &out, &|e| match e {
         unlock::ProgressEvent::Stage { stage, message } => eprintln!("[{}] {message}", stage),
         unlock::ProgressEvent::Log { level, message } => eprintln!("[{level}] {message}"),

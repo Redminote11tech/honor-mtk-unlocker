@@ -131,8 +131,8 @@ mod tests {
 }
 
 pub fn collect_device_info(adb: &Adb, serial: &str) -> Result<DeviceInfo, String> {
+    let model = adb.getprop("ro.product.model")?;
     let prop = |k: &str| adb.getprop(k).unwrap_or_default();
-    let model = prop("ro.product.model");
     let product = prop("ro.product.device");
     let sdk = prop("ro.build.version.sdk");
     let abi = prop("ro.product.cpu.abi");
@@ -343,8 +343,10 @@ impl RootSession {
                     &base64::engine::general_purpose::STANDARD,
                     wrapped.as_bytes(),
                 );
-                self.adb
-                    .shell(&format!("echo {b64} | base64 -d > {}", cmd_file()))?;
+                let cmd_path = cmd_file();
+                self.adb.shell(&format!(
+                    "echo {b64} | base64 -d > {cmd_path}.tmp && mv -f {cmd_path}.tmp {cmd_path}"
+                ))?;
                 for _ in 0..60 {
                     let ls = self
                         .adb
@@ -381,6 +383,19 @@ fn rand_suffix() -> u64 {
         .unwrap_or(0);
     let c = COUNTER.fetch_add(1, Ordering::Relaxed);
     (n % 1_000_000) * 1000 + (c % 1000)
+}
+
+/// Parse word 0 (AIDL status/exception code) from a `service call` Parcel
+/// response. Returns `Some(0)` when the call succeeded.
+pub fn parse_parcel_status(out: &str) -> Option<u32> {
+    let start = out.find("Parcel(")? + 7;
+    let body = &out[start..];
+    let first = body.split_whitespace().next()?;
+    if first.len() == 8 && first.chars().all(|c| c.is_ascii_hexdigit()) {
+        u32::from_str_radix(first, 16).ok()
+    } else {
+        None
+    }
 }
 
 /// Parse a `service call` Parcel response returning a single int32/uint32.
@@ -443,7 +458,8 @@ pub fn switch_slot_aidl_safe(
     } else {
         "0061005f" // "_a" in UTF-16LE
     };
-    if !suffix_out.contains("00000000") || !suffix_out.to_ascii_lowercase().contains(expected_utf16)
+    if parse_parcel_status(&suffix_out) != Some(0)
+        || !suffix_out.to_ascii_lowercase().contains(expected_utf16)
     {
         return Err(format!(
             "AIDL getSuffix({target_slot}) did not match expected suffix (got: {suffix_out})"
@@ -460,7 +476,7 @@ pub fn switch_slot_aidl_safe(
 
     // All 5 read-only probes passed -> safe to call setActiveBootSlot (9).
     let set_out = call(&format!("9 i32 {target_slot}"))?;
-    if !set_out.contains("00000000") {
+    if parse_parcel_status(&set_out) != Some(0) {
         return Err(format!("AIDL setActiveBootSlot({target_slot}) failed: {set_out}"));
     }
 

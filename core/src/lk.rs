@@ -239,14 +239,17 @@ pub fn identify(data: &[u8]) -> LkIdentity {
             }
         }
     }
-    // LDY-AN00 special case: identified by exact stock size + anchor bytes.
-    if data.len() == LDY_STOCK_SIZE
+    // LDY-AN00 special case: identified by stock size (allowing trailing
+    // 0x00/0xFF partition padding on live 4 KiB-aligned dumps) + anchor bytes.
+    let is_pad = |tail: &[u8]| tail.iter().all(|&b| b == 0x00 || b == 0xff);
+    if data.len() >= LDY_STOCK_SIZE
+        && is_pad(&data[LDY_STOCK_SIZE..])
         && data.get(LDY_ANCHOR_OFFSET..LDY_ANCHOR_OFFSET + 4) == Some(&LDY_ANCHOR[..])
     {
         return LkIdentity::Original(FpVariant::Magicos10Ldy);
     }
-    if data.len() == LDY_PATCHED_SIZE {
-        let h = sha256(data);
+    if data.len() >= LDY_PATCHED_SIZE && is_pad(&data[LDY_PATCHED_SIZE..]) {
+        let h = sha256(&data[..LDY_PATCHED_SIZE]);
         if h == LDY_PATCHED_SHA256 {
             return LkIdentity::Patched(FpVariant::Magicos10Ldy);
         }
@@ -377,23 +380,28 @@ pub fn patch_auto(data: &[u8]) -> Result<PatchOutcome, String> {
 /// CERT2 hash-override bypass on every partition whose cert2 no longer
 /// matches. Verifies the resulting image against the pinned output hash.
 pub fn patch_ldy(data: &[u8]) -> Result<PatchOutcome, String> {
-    if data.len() != LDY_STOCK_SIZE {
+    if data.len() < LDY_STOCK_SIZE
+        || !data[LDY_STOCK_SIZE..]
+            .iter()
+            .all(|&b| b == 0x00 || b == 0xff)
+    {
         return Err(format!(
-            "LDY stock image must be exactly {LDY_STOCK_SIZE} bytes (got {})",
+            "LDY stock image must be {LDY_STOCK_SIZE} bytes (plus optional 0x00/0xFF padding), got {}",
             data.len()
         ));
     }
-    let h = sha256(data);
+    let stock = &data[..LDY_STOCK_SIZE];
+    let h = sha256(stock);
     if h != LDY_STOCK_SHA256 {
         return Err(format!(
             "LDY stock SHA-256 mismatch: got {h}, expected {LDY_STOCK_SHA256}"
         ));
     }
-    if data.get(LDY_ANCHOR_OFFSET..LDY_ANCHOR_OFFSET + 4) != Some(&LDY_ANCHOR[..]) {
+    if stock.get(LDY_ANCHOR_OFFSET..LDY_ANCHOR_OFFSET + 4) != Some(&LDY_ANCHOR[..]) {
         return Err("LDY anchor instruction missing at 0x156a4".into());
     }
 
-    let mut out = data.to_vec();
+    let mut out = stock.to_vec();
     let mut sites = Vec::new();
     for &(off, repl) in &LDY_PATCHES {
         if off + repl.len() > out.len() {

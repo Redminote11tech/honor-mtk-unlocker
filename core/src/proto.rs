@@ -142,7 +142,17 @@ pub fn make_support_pack(
         );
     }
 
-    let dir = outdir.join(format!("support-pack-{serial}"));
+    let safe_serial: String = serial
+        .chars()
+        .map(|c| {
+            if c.is_ascii_alphanumeric() || matches!(c, '.' | '_' | '-') {
+                c
+            } else {
+                '_'
+            }
+        })
+        .collect();
+    let dir = outdir.join(format!("support-pack-{safe_serial}"));
     std::fs::create_dir_all(&dir).map_err(|e| format!("cannot create support pack dir: {e}"))?;
 
     let mut files: Vec<DumpFileEntry> = Vec::new();
