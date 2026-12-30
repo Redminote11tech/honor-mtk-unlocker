@@ -156,7 +156,11 @@ pub fn parse_header(data: &[u8]) -> Result<LkHeader, String> {
         ));
     }
     let blob_len = u32_le(data, 4);
-    if blob_len == 0 || blob_len as usize > data.len() + 0x10 {
+    if blob_len == 0
+        || PAYLOAD_OFFSET
+            .checked_add(blob_len as usize)
+            .map_or(true, |end| end > data.len())
+    {
         return Err(format!(
             "suspicious blob length 0x{:x} for image of {} bytes",
             blob_len,
@@ -184,22 +188,47 @@ pub fn parse_header(data: &[u8]) -> Result<LkHeader, String> {
     })
 }
 
-/// Locate a signature in the code payload, returning the file offset of the
-/// patch site inside it.
-fn find_site(data: &[u8], sig: &[u8], sig_site_rel: usize) -> Option<usize> {
-    if data.len() < PAYLOAD_OFFSET + sig.len() {
+fn variant_align(variant: FpVariant) -> usize {
+    match variant {
+        FpVariant::Magicos10Lna | FpVariant::Magicos10Ldy => 4,
+        FpVariant::Magicos71 | FpVariant::Magicos9 | FpVariant::Magicos10Jdy => 2,
+    }
+}
+
+/// Locate a signature in the `lk` code payload (bounded by `blob_len`,
+/// respecting instruction alignment, and rejecting duplicate/ambiguous matches),
+/// returning the file offset of the patch site inside it.
+fn find_site(data: &[u8], sig: &[u8], sig_site_rel: usize, align: usize) -> Option<usize> {
+    if sig.is_empty() || data.len() < PAYLOAD_OFFSET + sig.len() {
         return None;
     }
-    let start = PAYLOAD_OFFSET;
-    let end = data.len() - sig.len();
-    let mut i = start;
+    let payload_end = if u32_le(data, 0) == MTK_BLOB_MAGIC {
+        let blob_len = u32_le(data, 4) as usize;
+        if blob_len == 0 {
+            return None;
+        }
+        PAYLOAD_OFFSET.saturating_add(blob_len).min(data.len())
+    } else {
+        data.len()
+    };
+    if payload_end < PAYLOAD_OFFSET + sig.len() {
+        return None;
+    }
+    let step = align.max(1);
+    let end = payload_end - sig.len();
+    let mut found: Option<usize> = None;
+    let mut i = PAYLOAD_OFFSET;
     while i <= end {
         if &data[i..i + sig.len()] == sig {
-            return Some(i + sig_site_rel);
+            if found.is_some() {
+                // Ambiguous: more than one match in the payload.
+                return None;
+            }
+            found = Some(i + sig_site_rel);
         }
-        i += 1;
+        i += step;
     }
-    None
+    found
 }
 
 /// Locate the patch site offset for a known variant without copying or hashing
@@ -209,13 +238,14 @@ pub fn find_site_for(data: &[u8], variant: FpVariant) -> Option<usize> {
         return Some(LDY_ANCHOR_OFFSET);
     }
     let r = recipe(variant);
-    find_site(data, r.signature, r.sig_site_rel)
+    find_site(data, r.signature, r.sig_site_rel, variant_align(variant))
 }
 
 /// Identify an LK image's firmware family and patch state.
 pub fn identify(data: &[u8]) -> LkIdentity {
     for r in all_recipes() {
-        if let Some(site) = find_site(data, r.signature, r.sig_site_rel) {
+        let align = variant_align(r.variant);
+        if let Some(site) = find_site(data, r.signature, r.sig_site_rel, align) {
             let at_site = &data[site..site + SITE_LEN];
             if at_site == r.expected_before {
                 return LkIdentity::Original(r.variant);
@@ -233,7 +263,7 @@ pub fn identify(data: &[u8]) -> LkIdentity {
             FpVariant::Magicos10Lna => SIG_10_LNA_PATCHED,
             FpVariant::Magicos10Ldy => continue,
         };
-        if let Some(site) = find_site(data, patched_sig, r.sig_site_rel) {
+        if let Some(site) = find_site(data, patched_sig, r.sig_site_rel, align) {
             if &data[site..site + SITE_LEN] == r.replace_with {
                 return LkIdentity::Patched(r.variant);
             }
@@ -335,7 +365,7 @@ pub fn patch(data: &[u8], variant: FpVariant) -> Result<PatchOutcome, String> {
 
     // Double-check with the anchored search, not just the recipe constant, so
     // that a build with the same site offset but different code fails safely.
-    let site = find_site(data, r.signature, r.sig_site_rel)
+    let site = find_site(data, r.signature, r.sig_site_rel, variant_align(variant))
         .ok_or_else(|| "patch site signature not found in image".to_string())?;
     if &data[site..site + SITE_LEN] != r.expected_before {
         return Err(format!(
@@ -416,13 +446,14 @@ pub fn patch_ldy(data: &[u8]) -> Result<PatchOutcome, String> {
         crate::cert::Image::parse(&out).map_err(|e| format!("LDY container parse failed: {e}"))?;
     let mut signed = Vec::new();
     for part in image.partitions.iter_mut() {
-        let Some(cert2) = part.cert2().cloned() else {
+        let Some(c2_idx) = part.cert2_index() else {
             continue;
         };
+        let cert2 = part.certs[c2_idx].clone();
         let (hh, ih) = part.compute_hashes();
         if !crate::cert::cert2_matches(&cert2.data, &hh, &ih) {
             let ov = crate::cert::cert2_override(&cert2.data, &hh, &ih)?;
-            crate::cert::set_cert2_data(&mut part.certs[1], ov);
+            crate::cert::set_cert2_data(&mut part.certs[c2_idx], ov);
             signed.push(part.header.name.clone());
         }
     }
@@ -459,32 +490,32 @@ pub fn patch_ldy(data: &[u8]) -> Result<PatchOutcome, String> {
     })
 }
 
-/// Re-sign a patched LK image by recomputing its CERT2 hashes (the override
-/// method verified against upstream liblk/lk-unlock and pwnage24). Required
-/// when seccfg is locked (the preloader verifies LK against cert2). Returns
-/// the rebuilt image, or the input unchanged if the image has no cert2 / was
-/// already consistent.
+/// Re-sign a patched LK image by recomputing the `"lk"` partition's CERT2
+/// hashes (the override method verified against upstream liblk/lk-unlock and
+/// pwnage24). Required when seccfg is locked (the preloader verifies LK against
+/// cert2). Round-trip verifies the rebuilt container before returning.
 pub fn re_sign_cert2(data: &[u8]) -> Result<Vec<u8>, String> {
     let mut image =
         crate::cert::Image::parse(data).map_err(|e| format!("LK container parse failed: {e}"))?;
-    let mut changed = false;
-    for part in image.partitions.iter_mut() {
-        let Some(c2_idx) = part.cert2_index() else {
-            continue;
-        };
-        let cert2 = part.certs[c2_idx].clone();
-        let (hh, ih) = part.compute_hashes();
-        if !crate::cert::cert2_matches(&cert2.data, &hh, &ih) {
-            let ov = crate::cert::cert2_override(&cert2.data, &hh, &ih)?;
-            crate::cert::set_cert2_data(&mut part.certs[c2_idx], ov);
-            changed = true;
-        }
+    let expected_parts = image.partitions.len();
+    let lk_part = image
+        .partitions
+        .iter_mut()
+        .find(|p| p.header.name == "lk")
+        .ok_or_else(|| "LK container has no 'lk' sub-partition".to_string())?;
+    let c2_idx = lk_part
+        .cert2_index()
+        .ok_or_else(|| "'lk' sub-partition has no cert2; refusing to leave LK unsigned".to_string())?;
+    let cert2 = lk_part.certs[c2_idx].clone();
+    let (hh, ih) = lk_part.compute_hashes();
+    if crate::cert::cert2_matches(&cert2.data, &hh, &ih) {
+        return Ok(data.to_vec());
     }
-    if changed {
-        Ok(image.rebuild())
-    } else {
-        Ok(data.to_vec())
-    }
+    let ov = crate::cert::cert2_override(&cert2.data, &hh, &ih)?;
+    crate::cert::set_cert2_data(&mut lk_part.certs[c2_idx], ov);
+    let rebuilt = image.rebuild();
+    crate::cert::verify_rebuilt(&rebuilt, expected_parts, "lk")?;
+    Ok(rebuilt)
 }
 
 #[cfg(test)]

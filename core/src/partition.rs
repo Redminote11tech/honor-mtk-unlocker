@@ -7,13 +7,18 @@ use base64::Engine;
 
 pub const BLOCK_SIZE: u64 = 4096;
 
+fn sh_quote(s: &str) -> String {
+    format!("'{}'", s.replace('\'', "'\\''"))
+}
+
 /// Discover block partitions. Prefers `/dev/block/by-name/`; falls back to a
 /// scan of `/dev/block/` for known bootloader/security names.
 pub fn discover(session: &RootSession) -> Result<Vec<PartitionInfo>, String> {
     let byname_dir =
         std::env::var("HONOR_BYNAME_DIR").unwrap_or_else(|_| "/dev/block/by-name".to_string());
+    let q_dir = sh_quote(&byname_dir);
     let byname = session.exec(&format!(
-        "for f in {byname_dir}/*; do b=$(basename $f); t=$(readlink -f $f); \
+        "for f in {q_dir}/*; do b=$(basename \"$f\"); t=$(readlink -f \"$f\"); \
          [ -e \"$t\" ] && echo \"$b $t\"; done; true"
     ))?;
 
@@ -83,6 +88,7 @@ pub const CHUNK_BYTES: u64 = 48 * 1024;
 /// channel, in bounded chunks.
 pub fn read_blocks(session: &RootSession, path: &str, blocks: u64) -> Result<Vec<u8>, String> {
     let total = blocks * BLOCK_SIZE;
+    let q_path = sh_quote(path);
     let mut out = Vec::with_capacity(total as usize);
     let mut done: u64 = 0;
     while done < total {
@@ -90,7 +96,7 @@ pub fn read_blocks(session: &RootSession, path: &str, blocks: u64) -> Result<Vec
         let skip_blocks = done / BLOCK_SIZE;
         let take_blocks = (take + BLOCK_SIZE - 1) / BLOCK_SIZE;
         let cmd = format!(
-            "dd if={path} bs={BLOCK_SIZE} skip={skip_blocks} count={take_blocks} \
+            "dd if={q_path} bs={BLOCK_SIZE} skip={skip_blocks} count={take_blocks} \
              2>/dev/null | base64"
         );
         let b64 = session.exec(&cmd)?;
@@ -116,12 +122,32 @@ pub fn read_blocks(session: &RootSession, path: &str, blocks: u64) -> Result<Vec
     Ok(out)
 }
 
+/// Read exactly `expected_len` bytes from a block device, returning `Err` if
+/// the read is truncated.
+pub fn read_exact_bytes(
+    session: &RootSession,
+    path: &str,
+    expected_len: usize,
+) -> Result<Vec<u8>, String> {
+    let blocks = (expected_len as u64 + BLOCK_SIZE - 1) / BLOCK_SIZE;
+    let mut data = read_blocks(session, path, blocks)?;
+    if data.len() < expected_len {
+        return Err(format!(
+            "short read on {path}: expected {expected_len} bytes, got {}",
+            data.len()
+        ));
+    }
+    data.truncate(expected_len);
+    Ok(data)
+}
+
 /// Determine partition size in bytes. Tries blockdev, stat, then wc -c.
 fn partition_size(session: &RootSession, path: &str) -> u64 {
+    let q_path = sh_quote(path);
     for probe in [
-        format!("blockdev --getsize64 {path} 2>/dev/null"),
-        format!("stat -c%s {path} 2>/dev/null"),
-        format!("wc -c < {path} 2>/dev/null"),
+        format!("blockdev --getsize64 {q_path} 2>/dev/null"),
+        format!("stat -c%s {q_path} 2>/dev/null"),
+        format!("wc -c < {q_path} 2>/dev/null"),
     ] {
         if let Ok(s) = session.exec(&probe) {
             if let Ok(n) = s.trim().parse::<u64>() {
@@ -134,33 +160,39 @@ fn partition_size(session: &RootSession, path: &str) -> u64 {
     0
 }
 
-/// Read a whole partition to its full size (capped for safety).
+/// Read a whole partition to its full size (capped for safety; refuses to
+/// silently truncate if the partition exceeds `max_mb`).
 pub fn read_partition(session: &RootSession, path: &str, max_mb: u64) -> Result<Vec<u8>, String> {
     let total = partition_size(session, path);
     let cap = max_mb * 1024 * 1024;
-    let blocks = if total == 0 {
-        (cap / BLOCK_SIZE).max(1)
-    } else {
-        (total.min(cap) + BLOCK_SIZE - 1) / BLOCK_SIZE
-    };
-    read_blocks(session, path, blocks)
+    if total == 0 {
+        return Err(format!(
+            "cannot determine size of {path}; refusing blind read"
+        ));
+    }
+    if total > cap {
+        return Err(format!(
+            "partition {path} is {} bytes, exceeding safety cap of {max_mb} MiB; refusing to truncate",
+            total
+        ));
+    }
+    read_exact_bytes(session, path, total as usize)
 }
 
-fn remote_stage_path() -> String {
+fn remote_stage_path(ts: u128) -> String {
     let cmd = crate::device::cmd_file();
     if let Some((dir, _)) = cmd.rsplit_once('/') {
-        format!("{dir}/.honor_stage.bin")
+        format!("{dir}/.honor_stage_{ts}.bin")
     } else {
-        "/data/local/tmp/.honor_stage.bin".to_string()
+        format!("/data/local/tmp/.honor_stage_{ts}.bin")
     }
 }
 
 /// Write bytes to a block device through the root channel.
 ///
-/// Stages the payload via `adb push` to `/data/local/tmp/.honor_stage.bin` and
-/// writes it in a single `dd ... conv=notrunc` pass + `sync`. This avoids
-/// Windows's 32,767-character `CreateProcessW` command-line limit (`os error
-/// 206`) and is far faster and safer than hundreds of chunked shell calls.
+/// Stages the payload via `adb push` to a unique temporary file, verifies the
+/// staged file's exact size and SHA-256 on-device BEFORE flashing, then writes
+/// it in a single `dd ... conv=notrunc,fsync` pass + `sync`.
 pub fn write_bytes(session: &RootSession, path: &str, data: &[u8]) -> Result<(), String> {
     let ts = std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
@@ -170,34 +202,65 @@ pub fn write_bytes(session: &RootSession, path: &str, data: &[u8]) -> Result<(),
     std::fs::write(&local_tmp, data)
         .map_err(|e| format!("cannot write local staging file: {e}"))?;
 
-    let remote_stage = remote_stage_path();
+    let expected_sha = crate::lk::sha256(data);
+    let remote_stage = remote_stage_path(ts);
+    let q_stage = sh_quote(&remote_stage);
+    let q_path = sh_quote(path);
+
     let push_res = session.adb.push(&local_tmp, &remote_stage);
     let _ = std::fs::remove_file(&local_tmp);
     push_res?;
 
+    // Verify staged file integrity on device BEFORE touching the block device.
+    let verify_cmd = format!("sha256sum {q_stage} 2>/dev/null || wc -c < {q_stage}");
+    let verify_out = session.exec(&verify_cmd);
+    let staged_ok = match &verify_out {
+        Ok(out) => {
+            let trimmed = out.trim();
+            if let Some(first) = trimmed.split_whitespace().next() {
+                if first.len() == 64 && first.chars().all(|c| c.is_ascii_hexdigit()) {
+                    first.eq_ignore_ascii_case(&expected_sha)
+                } else {
+                    first.parse::<usize>().ok() == Some(data.len())
+                }
+            } else {
+                false
+            }
+        }
+        Err(_) => false,
+    };
+    if !staged_ok {
+        let _ = session.adb.shell(&format!("rm -f {q_stage}"));
+        return Err(format!(
+            "staged file {remote_stage} failed pre-flash integrity check (expected {expected_sha}, got {:?})",
+            verify_out
+        ));
+    }
+
     let cmd = format!(
-        "blockdev --setrw {path} 2>/dev/null || true; \
-         dd if={remote_stage} of={path} bs={BLOCK_SIZE} conv=notrunc,fsync 2>&1 && sync && rm -f {remote_stage} && echo WROTE_OK"
+        "blockdev --setrw {q_path} 2>/dev/null || true; \
+         dd if={q_stage} of={q_path} bs={BLOCK_SIZE} conv=notrunc,fsync 2>&1 && sync && rm -f {q_stage} && echo WROTE_OK"
     );
     let res = session.exec(&cmd);
     if res.is_err() {
-        let _ = session.adb.shell(&format!("rm -f {remote_stage}"));
+        let _ = session.adb.shell(&format!("rm -f {q_stage}"));
     }
     let out = res?;
     if !out.contains("WROTE_OK") {
-        let _ = session.adb.shell(&format!("rm -f {remote_stage}"));
+        let _ = session.adb.shell(&format!("rm -f {q_stage}"));
         return Err(format!("write to {path} did not confirm (out: {out})"));
     }
     Ok(())
 }
 
-/// Read back a written partition and return its SHA-256 hex digest.
+/// Read back `expected_len` bytes of a written partition and return its SHA-256
+/// hex digest.
 pub fn readback_sha256(
     session: &RootSession,
     path: &str,
-    blocks: u64,
+    expected_len: usize,
 ) -> Result<String, String> {
-    let data = read_blocks(session, path, blocks)?;
+    let data = read_exact_bytes(session, path, expected_len)?;
     Ok(crate::lk::sha256(&data))
 }
 
@@ -206,8 +269,8 @@ pub fn verify_readback(
     session: &RootSession,
     path: &str,
     expected_sha: &str,
-    blocks: u64,
+    expected_len: usize,
 ) -> Result<bool, String> {
-    let sha = readback_sha256(session, path, blocks)?;
+    let sha = readback_sha256(session, path, expected_len)?;
     Ok(sha == expected_sha)
 }

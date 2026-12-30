@@ -221,15 +221,47 @@ pub fn execute(
     let mut notes = Vec::new();
     let mut fastboot_steps = Vec::new();
 
-    // Detect active A/B slot (`_a` -> 0, `_b` -> 1) and write the INACTIVE
-    // slot first. On newer Honor UFS devices (e.g. MT6858), LK hardware
-    // write-protects the active slot while leaving the inactive slot writable.
-    let active_suffix = session
-        .adb
-        .getprop("ro.boot.slot_suffix")
-        .unwrap_or_default()
-        .trim()
-        .to_string();
+    // Detect active A/B slot (`_a` -> 0, `_b` -> 1) explicitly instead of
+    // silently assuming `_a`, and write the INACTIVE slot first.
+    let active_suffix = {
+        let s = session
+            .adb
+            .getprop("ro.boot.slot_suffix")
+            .unwrap_or_default()
+            .trim()
+            .to_string();
+        if s == "_a" || s == "_b" {
+            s
+        } else {
+            let s2 = session
+                .adb
+                .getprop("ro.boot.slot")
+                .unwrap_or_default()
+                .trim()
+                .to_string();
+            match s2.as_str() {
+                "a" | "_a" => "_a".to_string(),
+                "b" | "_b" => "_b".to_string(),
+                _ => {
+                    // Last-resort probe via AIDL IBootControl::getCurrentSlot (2).
+                    let aidl = session
+                        .exec("service call android.hardware.boot.IBootControl/default 2")
+                        .ok()
+                        .and_then(|o| crate::device::parse_parcel_u32(&o));
+                    match aidl {
+                        Some(0) => "_a".to_string(),
+                        Some(1) => "_b".to_string(),
+                        _ => {
+                            return Err(
+                                "cannot determine active A/B slot (ro.boot.slot_suffix is empty/unknown); refusing to write"
+                                    .to_string(),
+                            );
+                        }
+                    }
+                }
+            }
+        }
+    };
     let (slots, active_name, active_idx, inactive_idx) = if active_suffix == "_b" {
         ([("lk_a", lk_a), ("lk_b", lk_b)], "lk_b", 1u32, 0u32)
     } else {
@@ -237,23 +269,49 @@ pub fn execute(
     };
     let active_letter = if active_idx == 1 { "b" } else { "a" };
 
-    let mut inactive_written = false;
+    // Phase 1: Backup, patch, re-sign, round-trip verify, and size-check BOTH
+    // slots in memory BEFORE writing a single byte to either partition.
+    struct PreparedSlot {
+        name: &'static str,
+        path: String,
+        orig_sha: String,
+        write_data: Option<Vec<u8>>, // None if already patched
+        sha256_after: String,
+    }
 
+    let mut prepared: Vec<PreparedSlot> = Vec::with_capacity(2);
     for (name, (path, data)) in slots {
+        let orig_sha = lk::sha256(&data);
         let orig_path = outdir.join(format!("{name}-original.bin"));
         if orig_path.exists() {
-            backups.push(orig_path.display().to_string());
+            let existing_same = std::fs::read(&orig_path)
+                .map(|b| lk::sha256(&b) == orig_sha)
+                .unwrap_or(false);
+            if existing_same {
+                backups.push(orig_path.display().to_string());
+            } else {
+                // Keep the older backup untouched and also save a timestamped
+                // backup for this device/build so no stock image is ever lost.
+                let ts = std::time::SystemTime::now()
+                    .duration_since(std::time::UNIX_EPOCH)
+                    .map(|d| d.as_secs())
+                    .unwrap_or(0);
+                backups.push(save(outdir, &format!("{name}-original-{ts}.bin"), &data)?);
+            }
         } else {
             backups.push(save(outdir, &format!("{name}-original.bin"), &data)?);
         }
-        let orig_sha = lk::sha256(&data);
 
         let variant = match lk::identify(&data) {
             LkIdentity::Original(v) => v,
             LkIdentity::Patched(_) => {
-                if name != active_name {
-                    inactive_written = true;
-                }
+                prepared.push(PreparedSlot {
+                    name,
+                    path,
+                    orig_sha: orig_sha.clone(),
+                    write_data: None,
+                    sha256_after: orig_sha,
+                });
                 continue;
             }
             LkIdentity::Unknown => {
@@ -261,25 +319,14 @@ pub fn execute(
             }
         };
 
-        progress(ProgressEvent::Stage {
-            stage: format!("write-{name}"),
-            message: format!("Patching and writing {name} (fb unlockstate)"),
-        });
+        let PatchOutcome { data: patched, .. } = lk::patch(&data, variant)?;
 
-        let PatchOutcome {
-            data: patched,
-            sha256_after: _patch_sha,
-            ..
-        } = lk::patch(&data, variant)?;
-
-        // Re-sign cert2 so the patched LK passes preloader verification when
-        // seccfg is locked (the cert2 hashes covered the stock bytes).
+        // Re-sign cert2 and round-trip verify the rebuilt container.
         // LDY-AN00 already re-signs cert2 inside `lk::patch`; for all other
-        // variants, refuse to write if cert2 was not re-signed (prevents
-        // silently flashing an unsigned LK that preloader will reject).
+        // variants, refuse to write if cert2 was not re-signed.
         let signed = lk::re_sign_cert2(&patched)?;
         let mut write_data = if signed != patched {
-            notes.push(format!("{name} cert2 re-signed"));
+            notes.push(format!("{name} cert2 re-signed & round-trip verified"));
             signed
         } else if variant == crate::model::FpVariant::Magicos10Ldy {
             patched
@@ -288,9 +335,7 @@ pub fn execute(
                 "refusing to write {name}: cert2 was not re-signed (cert2 partition missing or unrecognized)"
             ));
         };
-        // Pad back to the original partition size so the readback of the full
-        // partition matches what we wrote. Refuse if re-signing grew past the
-        // partition boundary.
+
         if write_data.len() > data.len() {
             return Err(format!(
                 "{name} patched image ({} bytes) exceeds partition size ({} bytes); refusing to write",
@@ -302,6 +347,33 @@ pub fn execute(
             write_data.resize(data.len(), 0);
         }
         let sha256_after = lk::sha256(&write_data);
+        prepared.push(PreparedSlot {
+            name,
+            path,
+            orig_sha,
+            write_data: Some(write_data),
+            sha256_after,
+        });
+    }
+
+    // Phase 2: Write inactive slot first, then active slot.
+    let mut inactive_written = false;
+    for slot in prepared {
+        let name = slot.name;
+        let path = slot.path;
+        let orig_sha = slot.orig_sha;
+        let Some(write_data) = slot.write_data else {
+            if name != active_name {
+                inactive_written = true;
+            }
+            continue;
+        };
+        let sha256_after = slot.sha256_after;
+
+        progress(ProgressEvent::Stage {
+            stage: format!("write-{name}"),
+            message: format!("Writing {name} (verified pre-flash)"),
+        });
 
         let write_res = partition::write_bytes(session, &path, &write_data);
         let wp_blocked = match &write_res {
@@ -316,13 +388,17 @@ pub fn execute(
         };
 
         if wp_blocked && name == active_name && inactive_written {
-            // Active slot is UFS hardware write-protected, while the inactive
-            // slot was already patched and verified! Save the patched active
-            // image and attempt a safe AIDL IBootControl slot switch (5
-            // read-only probes first).
+            // Confirm active slot is still intact/stock before switching slots.
+            let active_now = partition::readback_sha256(session, &path, write_data.len())
+                .unwrap_or_default();
+            if active_now != orig_sha {
+                return Err(format!(
+                    "{name} write failed with I/O error and readback no longer matches stock ({active_now} != {orig_sha}); refusing automatic slot switch"
+                ));
+            }
             let saved_patched = save(outdir, &format!("{name}-patched-signed.img"), &write_data)?;
             notes.push(format!(
-                "{name} is hardware write-protected (UFS WP); saved patched image to {saved_patched}"
+                "{name} is hardware write-protected (UFS WP, confirmed intact); saved patched image to {saved_patched}"
             ));
             match crate::device::switch_slot_aidl_safe(session, active_idx, inactive_idx) {
                 Ok(_) => {
@@ -350,9 +426,7 @@ pub fn execute(
             stage: format!("verify-{name}"),
             message: format!("Verifying {name} readback"),
         });
-        let readback_blocks =
-            (write_data.len() as u64 + partition::BLOCK_SIZE - 1) / partition::BLOCK_SIZE;
-        let actual_sha = partition::readback_sha256(session, &path, readback_blocks)?;
+        let actual_sha = partition::readback_sha256(session, &path, write_data.len())?;
         if actual_sha != sha256_after {
             if actual_sha == orig_sha && name == active_name && inactive_written {
                 let saved_patched =

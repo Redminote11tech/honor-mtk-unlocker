@@ -347,7 +347,7 @@ impl RootSession {
                 self.adb.shell(&format!(
                     "echo {b64} | base64 -d > {cmd_path}.tmp && mv -f {cmd_path}.tmp {cmd_path}"
                 ))?;
-                for _ in 0..60 {
+                for _ in 0..120 {
                     let ls = self
                         .adb
                         .shell(&format!("ls {} 2>/dev/null", out_file()))
@@ -385,30 +385,50 @@ fn rand_suffix() -> u64 {
     (n % 1_000_000) * 1000 + (c % 1000)
 }
 
+/// Extract 32-bit hex words from a `service call` Parcel response, skipping
+/// multi-line address prefixes such as `0x00000000:`.
+fn parcel_hex_words(out: &str) -> Option<Vec<u32>> {
+    let start = out.find("Parcel(")? + 7;
+    let body = &out[start..];
+    let mut words = Vec::new();
+    for tok in body.split_whitespace() {
+        if tok.starts_with("0x") && tok.ends_with(':') {
+            continue;
+        }
+        if tok.len() == 8 && tok.chars().all(|c| c.is_ascii_hexdigit()) {
+            if let Ok(v) = u32::from_str_radix(tok, 16) {
+                words.push(v);
+                continue;
+            }
+        }
+        // Stop at the ASCII preview column (e.g. `'........'`) if we already
+        // collected words on a single-line Parcel; otherwise skip ASCII preview
+        // tokens on multi-line dumps.
+        if tok.starts_with('\'') {
+            continue;
+        }
+        if tok.ends_with(')') {
+            break;
+        }
+    }
+    if words.is_empty() {
+        None
+    } else {
+        Some(words)
+    }
+}
+
 /// Parse word 0 (AIDL status/exception code) from a `service call` Parcel
 /// response. Returns `Some(0)` when the call succeeded.
 pub fn parse_parcel_status(out: &str) -> Option<u32> {
-    let start = out.find("Parcel(")? + 7;
-    let body = &out[start..];
-    let first = body.split_whitespace().next()?;
-    if first.len() == 8 && first.chars().all(|c| c.is_ascii_hexdigit()) {
-        u32::from_str_radix(first, 16).ok()
-    } else {
-        None
-    }
+    parcel_hex_words(out).map(|w| w[0])
 }
 
 /// Parse a `service call` Parcel response returning a single int32/uint32.
 /// Word 0 is the AIDL status/exception code (must be `00000000`); word 1 is
 /// the return value.
 pub fn parse_parcel_u32(out: &str) -> Option<u32> {
-    let start = out.find("Parcel(")? + 7;
-    let body = &out[start..];
-    let hex_words: Vec<u32> = body
-        .split_whitespace()
-        .take_while(|tok| tok.len() == 8 && tok.chars().all(|c| c.is_ascii_hexdigit()))
-        .filter_map(|tok| u32::from_str_radix(tok, 16).ok())
-        .collect();
+    let hex_words = parcel_hex_words(out)?;
     if hex_words.len() >= 2 && hex_words[0] == 0 {
         Some(hex_words[1])
     } else {

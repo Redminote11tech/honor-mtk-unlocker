@@ -1,7 +1,7 @@
 # Maintainer: Honor MTK Unlocker developers <dev@example.invalid>
 # Built and tested on CachyOS / Arch Linux (x86_64) - single-binary Rust + egui.
 pkgname=honor-mtk-unlocker
-pkgver=0.1.6
+pkgver=0.1.7
 pkgrel=1
 pkgdesc="Honor MTK Unlocker - Honor MediaTek bootloader unlock wizard (single-binary Rust + egui)"
 arch=('x86_64')

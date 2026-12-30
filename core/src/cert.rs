@@ -53,6 +53,12 @@ impl Header {
             return Err(format!("invalid magic 0x{magic:08x}"));
         }
         let ext_magic = u32_le(raw, 0x30);
+        let hdr_size = u32_le(raw, 0x34);
+        if ext_magic == EXT_MAGIC && hdr_size != HEADER_SIZE as u32 {
+            return Err(format!(
+                "unsupported extended header size {hdr_size} (expected {HEADER_SIZE})"
+            ));
+        }
         let dsize = u32_le(raw, 4);
         let dsize_extend = u32_le(raw, 0x48);
         let data_size = if ext_magic == EXT_MAGIC {
@@ -74,7 +80,7 @@ impl Header {
             maddr: u32_le(raw, 0x28),
             mode: u32_le(raw, 0x2c),
             ext_magic,
-            hdr_size: u32_le(raw, 0x34),
+            hdr_size,
             hdr_version: u32_le(raw, 0x38),
             image_type: [raw[0x3c], raw[0x3d], raw[0x3e], raw[0x3f]],
             image_list_end: u32_le(raw, 0x40),
@@ -139,27 +145,35 @@ pub struct Partition {
 
 impl Partition {
     pub fn from_bytes(contents: &[u8], offset: usize) -> Result<Partition, String> {
-        let start = if contents.len() >= 4 && &contents[..4] == b"BFBF" {
-            0x4040
-        } else {
-            0
-        };
-        if contents.len() < start + HEADER_SIZE {
+        if contents.len() >= 4 && &contents[..4] == b"BFBF" {
+            return Err("unsupported BFBF prefix in LK container; refusing to strip".into());
+        }
+        if contents.len() < HEADER_SIZE {
             return Err("header out of bounds".into());
         }
-        let header = Header::parse(&contents[start..start + HEADER_SIZE])?;
+        let header = Header::parse(&contents[..HEADER_SIZE])?;
         let header_size = header.size();
         let data_size = header.data_size() as usize;
-        let mut end = offset + start + header_size + data_size;
-        let alignment = header.alignment();
-        if alignment > 0 && end % alignment != 0 {
-            end += alignment - (end % alignment);
-        }
-        let data_start = start + header_size;
-        if data_start + data_size > contents.len() {
+        let data_start = header_size;
+        let data_end = data_start
+            .checked_add(data_size)
+            .ok_or_else(|| "partition data size overflow".to_string())?;
+        if data_end > contents.len() {
             return Err("partition data out of bounds".into());
         }
-        let data = contents[data_start..data_start + data_size].to_vec();
+        let mut end = offset
+            .checked_add(data_end)
+            .ok_or_else(|| "partition end offset overflow".to_string())?;
+        let alignment = header.alignment();
+        if alignment > 0 && end % alignment != 0 {
+            end = end
+                .checked_add(alignment - (end % alignment))
+                .ok_or_else(|| "partition alignment overflow".to_string())?;
+        }
+        if end <= offset {
+            return Err("invalid zero-length partition".into());
+        }
+        let data = contents[data_start..data_end].to_vec();
         Ok(Partition {
             header,
             data,
@@ -169,18 +183,9 @@ impl Partition {
     }
 
     pub fn cert2_index(&self) -> Option<usize> {
-        if let Some(idx) = self
-            .certs
+        self.certs
             .iter()
             .position(|c| c.header.name.starts_with("cert2"))
-        {
-            return Some(idx);
-        }
-        if self.certs.len() > 1 {
-            Some(1)
-        } else {
-            None
-        }
     }
 
     pub fn cert2(&self) -> Option<&Partition> {
@@ -210,17 +215,22 @@ impl Partition {
         }
     }
 
-    pub fn to_bytes(&self) -> Vec<u8> {
-        let mut out = self.header.to_bytes().to_vec();
+    pub fn write_to(&self, out: &mut Vec<u8>) {
+        out.extend_from_slice(&self.header.to_bytes());
         out.extend_from_slice(&self.data);
         let alignment = self.header.alignment();
-        if alignment > 0 && self.data.len() % alignment != 0 {
-            let pad = alignment - (self.data.len() % alignment);
+        if alignment > 0 && out.len() % alignment != 0 {
+            let pad = alignment - (out.len() % alignment);
             out.extend(std::iter::repeat(0u8).take(pad));
         }
         for cert in &self.certs {
-            out.extend_from_slice(&cert.to_bytes());
+            cert.write_to(out);
         }
+    }
+
+    pub fn to_bytes(&self) -> Vec<u8> {
+        let mut out = Vec::new();
+        self.write_to(&mut out);
         out
     }
 }
@@ -233,32 +243,33 @@ impl Image {
     pub fn parse(contents: &[u8]) -> Result<Image, String> {
         let mut partitions: Vec<Partition> = Vec::new();
         let mut offset = 0usize;
-        let mut _last_name = String::new();
         while offset < contents.len() {
-            let part = match Partition::from_bytes(&contents[offset..], offset) {
-                Ok(p) => p,
-                Err(_) => break,
-            };
-            let end_offset = part.end_offset;
-            let is_ext = part.header.is_extended();
-            let list_end = part.header.image_list_end;
-            if part.header.magic != MAGIC {
+            let rem = &contents[offset..];
+            // Clean end-of-container when remaining bytes are pure 0x00/0xFF padding.
+            if !partitions.is_empty() && rem.iter().all(|&b| b == 0x00 || b == 0xff) {
                 break;
             }
+            let part = Partition::from_bytes(rem, offset)
+                .map_err(|e| format!("container parse error at offset 0x{offset:x}: {e}"))?;
+            let end_offset = part.end_offset;
+            if end_offset <= offset {
+                return Err(format!("non-advancing partition at offset 0x{offset:x}"));
+            }
+            let is_ext = part.header.is_extended();
+            let list_end = part.header.image_list_end;
             if part.header.name.starts_with("cert") {
                 let last = partitions.last_mut().ok_or("cert before partition")?;
                 last.certs.push(part);
             } else {
-                _last_name = part.header.name.clone();
                 partitions.push(part);
             }
             if is_ext && list_end == 1 {
                 break;
             }
             offset = end_offset;
-            if offset >= contents.len() {
-                break;
-            }
+        }
+        if partitions.is_empty() {
+            return Err("no MTK partitions found in LK container".into());
         }
         Ok(Image { partitions })
     }
@@ -282,10 +293,38 @@ impl Image {
             last.header.set_image_list_end(1);
         }
         for p in &parts {
-            out.extend_from_slice(&p.to_bytes());
+            p.write_to(&mut out);
         }
         out
     }
+}
+
+/// Round-trip verify a rebuilt LK image: must re-parse cleanly with the same
+/// partition count and have a valid matching cert2 on `target_name`.
+pub fn verify_rebuilt(
+    rebuilt: &[u8],
+    expected_partitions: usize,
+    target_name: &str,
+) -> Result<(), String> {
+    let parsed = Image::parse(rebuilt)
+        .map_err(|e| format!("rebuilt LK failed round-trip parse: {e}"))?;
+    if parsed.partitions.len() != expected_partitions {
+        return Err(format!(
+            "rebuilt LK partition count mismatch: expected {expected_partitions}, got {}",
+            parsed.partitions.len()
+        ));
+    }
+    let part = parsed
+        .partitions
+        .iter()
+        .find(|p| p.header.name == target_name)
+        .ok_or_else(|| format!("rebuilt LK missing '{target_name}' partition"))?;
+    if part.matches_cert2() != Some(true) {
+        return Err(format!(
+            "rebuilt LK '{target_name}' cert2 hash check failed after rebuild"
+        ));
+    }
+    Ok(())
 }
 
 /// Minimal DER length encoding (used for the override container).
@@ -328,7 +367,7 @@ fn child_tlv(raw: &[u8], index: usize) -> Option<Vec<u8>> {
             l0 as usize
         } else {
             let n = (l0 & 0x7f) as usize;
-            if n == 0 || p + n > raw.len() {
+            if n == 0 || n > 4 || p.checked_add(n).map_or(true, |e| e > raw.len()) {
                 return None;
             }
             let mut v = 0usize;
@@ -338,14 +377,15 @@ fn child_tlv(raw: &[u8], index: usize) -> Option<Vec<u8>> {
             p += n;
             v
         };
-        if p + len > raw.len() {
+        let end = p.checked_add(len)?;
+        if end > raw.len() {
             return None;
         }
         if cur == index {
-            return Some(raw[off..p + len].to_vec());
+            return Some(raw[off..end].to_vec());
         }
         cur += 1;
-        off = p + len;
+        off = end;
     }
     None
 }
@@ -365,7 +405,7 @@ fn der_contents(raw: &[u8]) -> Option<&[u8]> {
         l0 as usize
     } else {
         let n = (l0 & 0x7f) as usize;
-        if n == 0 || p + n > raw.len() {
+        if n == 0 || n > 4 || p.checked_add(n).map_or(true, |e| e > raw.len()) {
             return None;
         }
         let mut v = 0usize;
@@ -375,10 +415,20 @@ fn der_contents(raw: &[u8]) -> Option<&[u8]> {
         p += n;
         v
     };
-    if p + len > raw.len() {
+    let end = p.checked_add(len)?;
+    if end > raw.len() {
         return None;
     }
-    Some(&raw[p..p + len])
+    Some(&raw[p..end])
+}
+
+fn extract_sha256_bitstring(tlv: &[u8]) -> Option<[u8; 32]> {
+    if tlv.len() != 35 || tlv[0] != 0x03 || tlv[1] != 0x21 || tlv[2] != 0x00 {
+        return None;
+    }
+    let mut out = [0u8; 32];
+    out.copy_from_slice(&tlv[3..35]);
+    Some(out)
 }
 
 /// Extract the two hash OIDs from a cert2 (children 13 and 9) and the hashes
@@ -394,28 +444,20 @@ fn override_hashes(cert2: &[u8]) -> Option<([u8; 32], [u8; 32])> {
         let content = der_contents(cert2)?;
         let hh_tlv = child_tlv(content, 1)?;
         let ih_tlv = child_tlv(content, 3)?;
-        if hh_tlv.len() < 35 || ih_tlv.len() < 35 {
-            return None;
-        }
-        let mut hh = [0u8; 32];
-        let mut ih = [0u8; 32];
-        hh.copy_from_slice(&hh_tlv[3..35]);
-        ih.copy_from_slice(&ih_tlv[3..35]);
-        return Some((hh, ih));
+        return Some((
+            extract_sha256_bitstring(&hh_tlv)?,
+            extract_sha256_bitstring(&ih_tlv)?,
+        ));
     }
     let outer = der_contents(cert2)?;
     let tbs_tlv = child_tlv(outer, 0)?;
     let tbs = der_contents(&tbs_tlv)?;
     let header_hash_tlv = child_tlv(tbs, 14)?;
     let image_hash_tlv = child_tlv(tbs, 10)?;
-    if header_hash_tlv.len() < 35 || image_hash_tlv.len() < 35 {
-        return None;
-    }
-    let mut hh = [0u8; 32];
-    let mut ih = [0u8; 32];
-    hh.copy_from_slice(&header_hash_tlv[3..35]);
-    ih.copy_from_slice(&image_hash_tlv[3..35]);
-    Some((hh, ih))
+    Some((
+        extract_sha256_bitstring(&header_hash_tlv)?,
+        extract_sha256_bitstring(&image_hash_tlv)?,
+    ))
 }
 
 /// Build the CERT2 hash-override block (context `[0]`).
@@ -435,12 +477,22 @@ pub fn build_hash_override_block(
     let tbs = der_contents(&tbs_tlv).ok_or("TBS contents missing")?;
     let header_oid = child_tlv(tbs, 13).ok_or("header OID missing")?;
     let image_oid = child_tlv(tbs, 9).ok_or("image OID missing")?;
+    let header_hash_tlv = child_tlv(tbs, 14).ok_or("header hash BIT STRING missing")?;
+    let image_hash_tlv = child_tlv(tbs, 10).ok_or("image hash BIT STRING missing")?;
     if header_oid.first() != Some(&0x06) || image_oid.first() != Some(&0x06) {
         return Err(format!(
             "unexpected DER tag in cert2 TBS (header_oid=0x{:02x}, image_oid=0x{:02x}, expected 0x06 OID); refusing to build corrupt override",
             header_oid.first().copied().unwrap_or(0),
             image_oid.first().copied().unwrap_or(0)
         ));
+    }
+    if extract_sha256_bitstring(&header_hash_tlv).is_none()
+        || extract_sha256_bitstring(&image_hash_tlv).is_none()
+    {
+        return Err(
+            "cert2 TBS children 10/14 are not 32-byte BIT STRINGs; refusing to build corrupt override"
+                .into(),
+        );
     }
     let mut content = Vec::new();
     content.extend_from_slice(&header_oid);
@@ -459,8 +511,12 @@ pub fn set_cert2_data(partition: &mut Partition, data: Vec<u8>) {
     let len = data.len() as u32;
     partition.header.dsize = len;
     partition.header.dsize_extend = 0;
-    // Update the raw header bytes at the dsize offset (0x04).
+    // Update the raw header bytes at the dsize offset (0x04) and zero
+    // dsize_extend (0x48) on extended headers.
     partition.header.raw[0x04..0x08].copy_from_slice(&len.to_le_bytes());
+    if partition.header.is_extended() {
+        partition.header.raw[0x48..0x4c].copy_from_slice(&0u32.to_le_bytes());
+    }
 }
 
 /// Check whether a cert2's embedded hashes match the given partition hashes.

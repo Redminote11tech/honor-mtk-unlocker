@@ -82,7 +82,7 @@ makepkg -si
 Or install a release package with pacman:
 
 ```bash
-sudo pacman -U honor-mtk-unlocker-0.1.6-1-x86_64.pkg.tar.zst
+sudo pacman -U honor-mtk-unlocker-0.1.7-1-x86_64.pkg.tar.zst
 ```
 
 Launch "Honor MTK Unlocker" from your application menu.
