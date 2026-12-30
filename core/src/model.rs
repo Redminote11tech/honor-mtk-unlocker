@@ -56,6 +56,8 @@ pub enum FpVariant {
     Magicos10Jdy,
     /// MagicOS 10/11 on MT6858 (LNA-NX1 / HNLNA-M1, Honor 600 Lite, AArch64 LK).
     Magicos10Lna,
+    /// MagicOS 11 on MT6855 (ABR-NX1 / HNABR-M, Honor 400 Lite, AArch64 LK).
+    Magicos11Abr,
 }
 
 impl FpVariant {
@@ -66,6 +68,7 @@ impl FpVariant {
             FpVariant::Magicos10Ldy => "MagicOS 10 (LDY-AN00, 8-site patch + CERT2 override)",
             FpVariant::Magicos10Jdy => "MT6768 MagicOS 9/10 (JDY/NLA, fb-unlock init)",
             FpVariant::Magicos10Lna => "MagicOS 10/11 (LNA-NX1, MT6858 aarch64 @ 0x14398)",
+            FpVariant::Magicos11Abr => "MagicOS 11 (ABR-NX1, MT6855 aarch64 @ 0x134a8)",
         }
     }
 }

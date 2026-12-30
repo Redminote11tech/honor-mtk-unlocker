@@ -53,6 +53,17 @@ const SIG_10_LNA: &[u8] = &[
 const SIG_10_LNA_PATCHED: &[u8] = &[
     0xe8, 0x05, 0x00, 0x94, 0xf3, 0x03, 0x00, 0xaa, 0x20, 0x00, 0x80, 0x52, 0xc0, 0x00, 0x00, 0x35,
 ];
+// Honor 400 Lite (ABR-NX1 / HNABR-M, MT6855, MagicOS 11, AArch64 LK):
+//   0x134a0: cd 05 00 94  bl  #5940          ; get lockstate struct -> x0
+//   0x134a4: f3 03 00 aa  mov x19, x0
+//   0x134a8: ba ff ff 97  bl  #-280          ; read fb unlockstate -> w0  (patch -> 20 00 80 52: mov w0, #1)
+//   0x134ac: c0 00 00 35  cbnz w0, +0x18     ; jumps to str w0, [x19, #0x104]
+const SIG_11_ABR: &[u8] = &[
+    0xcd, 0x05, 0x00, 0x94, 0xf3, 0x03, 0x00, 0xaa, 0xba, 0xff, 0xff, 0x97, 0xc0, 0x00, 0x00, 0x35,
+];
+const SIG_11_ABR_PATCHED: &[u8] = &[
+    0xcd, 0x05, 0x00, 0x94, 0xf3, 0x03, 0x00, 0xaa, 0x20, 0x00, 0x80, 0x52, 0xc0, 0x00, 0x00, 0x35,
+];
 
 /// LDY-AN00 (Magic8 Pro Air, MT6993) stock container pin, from the
 /// upstream honor-ldy-an00-lk-unlock recipe.
@@ -123,15 +134,24 @@ pub fn recipe(variant: FpVariant) -> PatchRecipe {
             signature: SIG_10_LNA,
             sig_site_rel: 8,
         },
+        FpVariant::Magicos11Abr => PatchRecipe {
+            variant,
+            site_offset: 0x134a8,
+            expected_before: [0xba, 0xff, 0xff, 0x97],
+            replace_with: [0x20, 0x00, 0x80, 0x52],
+            signature: SIG_11_ABR,
+            sig_site_rel: 8,
+        },
     }
 }
 
-pub fn all_recipes() -> [PatchRecipe; 4] {
+pub fn all_recipes() -> [PatchRecipe; 5] {
     [
         recipe(FpVariant::Magicos71),
         recipe(FpVariant::Magicos9),
         recipe(FpVariant::Magicos10Jdy),
         recipe(FpVariant::Magicos10Lna),
+        recipe(FpVariant::Magicos11Abr),
     ]
 }
 
@@ -190,7 +210,7 @@ pub fn parse_header(data: &[u8]) -> Result<LkHeader, String> {
 
 fn variant_align(variant: FpVariant) -> usize {
     match variant {
-        FpVariant::Magicos10Lna | FpVariant::Magicos10Ldy => 4,
+        FpVariant::Magicos10Lna | FpVariant::Magicos11Abr | FpVariant::Magicos10Ldy => 4,
         FpVariant::Magicos71 | FpVariant::Magicos9 | FpVariant::Magicos10Jdy => 2,
     }
 }
@@ -261,6 +281,7 @@ pub fn identify(data: &[u8]) -> LkIdentity {
             FpVariant::Magicos9 => SIG_9_PATCHED,
             FpVariant::Magicos10Jdy => SIG_10_JDY_PATCHED,
             FpVariant::Magicos10Lna => SIG_10_LNA_PATCHED,
+            FpVariant::Magicos11Abr => SIG_11_ABR_PATCHED,
             FpVariant::Magicos10Ldy => continue,
         };
         if let Some(site) = find_site(data, patched_sig, r.sig_site_rel, align) {
@@ -752,6 +773,31 @@ mod tests {
         assert_eq!(
             identify(&out.data),
             LkIdentity::Patched(FpVariant::Magicos10Lna)
+        );
+    }
+
+    #[test]
+    fn identifies_and_patches_abr_400_lite() {
+        // Honor 400 Lite (ABR-NX1 / HNABR-M, MT6855, MagicOS 11, AArch64 LK)
+        // signature at 0x134a0 (patch site 0x134a8).
+        let mut data = vec![0u8; 0x20000];
+        data[0..4].copy_from_slice(&MTK_BLOB_MAGIC.to_le_bytes());
+        data[4..8].copy_from_slice(&(0x1fe00u32).to_le_bytes());
+        data[8..10].copy_from_slice(b"lk");
+        data[0x30..0x34].copy_from_slice(&MTK_HEADER2_MAGIC.to_le_bytes());
+        data[0x134a0..0x134a0 + SIG_11_ABR.len()].copy_from_slice(SIG_11_ABR);
+
+        assert_eq!(identify(&data), LkIdentity::Original(FpVariant::Magicos11Abr));
+        assert_eq!(find_site_for(&data, FpVariant::Magicos11Abr), Some(0x134a8));
+        let out = patch_auto(&data).unwrap();
+        assert_eq!(out.variant, FpVariant::Magicos11Abr);
+        assert_eq!(out.site_offset, 0x134a8);
+        assert_eq!(out.before, [0xba, 0xff, 0xff, 0x97]);
+        assert_eq!(out.after, [0x20, 0x00, 0x80, 0x52]);
+        assert!(!out.already_patched);
+        assert_eq!(
+            identify(&out.data),
+            LkIdentity::Patched(FpVariant::Magicos11Abr)
         );
     }
 }

@@ -49,6 +49,7 @@ pub fn out_file() -> String {
 /// - Honor X6b: JDY-LX2 / JDY-L52 / HNJDY-M1 (JDY-L prefix)
 /// - Honor X5c Plus: NLA-LX2P / HNNLA-M
 /// - Honor 600 Lite: LNA-NX1 / HNLNA-M1
+/// - Honor 400 Lite: ABR-NX1 / ABR-N31 / HNABR-M
 pub fn is_honor90_lite(model: &str) -> bool {
     let m = model.to_ascii_uppercase();
     m.starts_with("CRT-N")
@@ -65,6 +66,9 @@ pub fn is_honor90_lite(model: &str) -> bool {
         || m.starts_with("LNA-N")
         || m.starts_with("HNLNA-M")
         || m.contains("600 LITE")
+        || m.starts_with("ABR-N")
+        || m.starts_with("HNABR-M")
+        || m.contains("400 LITE")
 }
 
 /// True when the SoC is MediaTek: platform starts with mt, or the SoC model
