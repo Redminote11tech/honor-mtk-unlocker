@@ -4,7 +4,7 @@ Open your **Honor MediaTek** device's bootloader. Fully supported on:
 - **Honor 90 Lite** (`CRT-NX1` / `CRT-N31` / `HNCRT-M2`, Dimensity 6020 / MT6833) - MagicOS 7.1 & MagicOS 9 *(live-verified)*
 - **Honor 600 Lite** (`LNA-NX1` / `HNLNA-M1`, Dimensity 7100 Elite / MT6858) - MagicOS 10 & MagicOS 11 *(live-verified, uses automatic UFS write-protect inactive-slot bypass)*
 - **Honor 400 Lite** (`ABR-NX1` / `ABR-N31` / `HNABR-M`, Dimensity 7025 Ultra / MT6855) - MagicOS 11 *(live-verified, uses automatic UFS write-protect inactive-slot bypass)*
-- **Honor X6b** (`JDY-LX2` / `JDY-L52` / `HNJDY-M1`, Helio G85 / MT6768) - MagicOS 10
+- **Honor X6b** (`JDY-LX2` / `JDY-L52` / `HNJDY-M1`, Helio G85 / MT6768) - MagicOS 10 *(older non-`v-cert-enhance` preloaders only; builds with MediaTek's `v-cert-enhance` preloader are automatically blocked to prevent bricks)*
 - **Honor X5c Plus** (`NLA-LX2P` / `HNNLA-M`, Helio G81 / MT6768/MT6769) - MagicOS 9 *(signature & preloader verified, pending live device test)*
 - **Honor Magic8 Pro Air** (`LDY-AN00` / `HNLDY-M`, MT6993) - MagicOS 10
 
@@ -83,7 +83,7 @@ makepkg -si
 Or install a release package with pacman:
 
 ```bash
-sudo pacman -U honor-mtk-unlocker-0.1.8-1-x86_64.pkg.tar.zst
+sudo pacman -U honor-mtk-unlocker-0.1.9-1-x86_64.pkg.tar.zst
 ```
 
 Launch "Honor MTK Unlocker" from your application menu.

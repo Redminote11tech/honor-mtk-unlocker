@@ -153,6 +153,21 @@ fn build_plan(lk_a_data: &[u8], lk_b_data: &[u8]) -> UnlockPlan {
     }
 }
 
+fn bytes_contain(haystack: &[u8], needle: &[u8]) -> bool {
+    !needle.is_empty() && haystack.windows(needle.len()).any(|w| w == needle)
+}
+
+fn check_v_cert_enhance(session: &RootSession, lk_a: &[u8], lk_b: &[u8]) -> Option<String> {
+    const MARKER: &[u8] = b"v-cert-enhance";
+    if bytes_contain(lk_a, MARKER) {
+        return Some("lk_a (bl2_ext)".to_string());
+    }
+    if bytes_contain(lk_b, MARKER) {
+        return Some("lk_b (bl2_ext)".to_string());
+    }
+    partition::preloader_has_v_cert_enhance(session)
+}
+
 /// Read-only analysis. Never writes. Returns a plan describing exactly what an
 /// unlock would do.
 pub fn plan(
@@ -162,7 +177,7 @@ pub fn plan(
 ) -> Result<UnlockPlan, String> {
     progress(ProgressEvent::Stage {
         stage: "analyze".into(),
-        message: "Reading LK slots (read-only)".into(),
+        message: "Reading LK slots & checking preloader (read-only)".into(),
     });
 
     let (lk_a, lk_b) = match (
@@ -176,7 +191,15 @@ pub fn plan(
             );
         }
     };
-    Ok(build_plan(&lk_a.1, &lk_b.1))
+    let mut p = build_plan(&lk_a.1, &lk_b.1);
+    if let Some(where_found) = check_v_cert_enhance(session, &lk_a.1, &lk_b.1) {
+        p.proceed = false;
+        p.why_not.push(format!(
+            "Detected MediaTek 'v-cert-enhance' patched secure_lib in {where_found}; \
+             this preloader rejects the cert2 override and will brick if LK is patched."
+        ));
+    }
+    Ok(p)
 }
 
 fn save(outdir: &Path, name: &str, data: &[u8]) -> Result<String, String> {
@@ -195,7 +218,7 @@ pub fn execute(
 ) -> Result<UnlockReport, String> {
     progress(ProgressEvent::Stage {
         stage: "analyze".into(),
-        message: "Reading LK slots for backup and verification".into(),
+        message: "Reading LK slots & checking preloader for safety".into(),
     });
     let (lk_a, lk_b) = match (
         read_opt(session, LK_A_NAME, LK_MAX_MB)?,
@@ -208,7 +231,14 @@ pub fn execute(
             );
         }
     };
-    let p = build_plan(&lk_a.1, &lk_b.1);
+    let mut p = build_plan(&lk_a.1, &lk_b.1);
+    if let Some(where_found) = check_v_cert_enhance(session, &lk_a.1, &lk_b.1) {
+        p.proceed = false;
+        p.why_not.push(format!(
+            "Detected MediaTek 'v-cert-enhance' patched secure_lib in {where_found}; \
+             this preloader rejects the cert2 override and will brick if LK is patched."
+        ));
+    }
     if !p.proceed {
         return Err(format!(
             "unlock plan cannot proceed: {}",

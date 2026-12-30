@@ -81,6 +81,27 @@ pub fn resolve_preloader(session: &RootSession) -> Result<String, String> {
     Err("preloader partition not found (looked for preloader_a/_b/preloader)".to_string())
 }
 
+/// Fast on-device scan of `preloader_a` / `preloader_b` / `preloader` for
+/// MediaTek's `v-cert-enhance` hardened `secure_lib` marker, which patches the
+/// `cert2` DER hash-override and causes a bootloop if LK is modified.
+/// Returns `Some(partition_name)` if detected, `None` otherwise.
+pub fn preloader_has_v_cert_enhance(session: &RootSession) -> Option<String> {
+    for name in ["preloader_a", "preloader_b", "preloader"] {
+        if let Ok(path) = resolve_by_name(session, name) {
+            let q_path = sh_quote(&path);
+            let cmd = format!(
+                "grep -a -o 'v-cert-enhance' {q_path} 2>/dev/null | head -n 1; true"
+            );
+            if let Ok(out) = session.exec(&cmd) {
+                if out.contains("v-cert-enhance") {
+                    return Some(name.to_string());
+                }
+            }
+        }
+    }
+    None
+}
+
 /// Chunk size for channel reads (`dd | base64`). Only the short `dd` command
 /// (~80 bytes) goes on the command line; stdout has no Windows cmdline limit.
 pub const CHUNK_BYTES: u64 = 48 * 1024;
