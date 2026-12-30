@@ -173,6 +173,62 @@ class _WizardScreenState extends State<WizardScreen>
     );
   }
 
+  Future<String?> _chooseRootMethod() {
+    return showDialog<String>(
+      context: context,
+      barrierDismissible: false,
+      builder: (ctx) => AlertDialog(
+        title: const Text('Temporary root required'),
+        content: ConstrainedBox(
+          constraints: const BoxConstraints(maxWidth: 460),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              const Text(
+                'This tool needs a temporary root shell (uid 0) over ADB to '
+                'back up and patch LK. Choose how you want to provide root:',
+              ),
+              const SizedBox(height: 14),
+              Card(
+                margin: EdgeInsets.zero,
+                child: ListTile(
+                  leading: const Icon(Icons.terminal_rounded),
+                  title: const Text('Use your own temp root (su / adb root)'),
+                  subtitle: const Text(
+                    'Recommended for MagicOS 10 / 11 (TimerRoot, MultiRoot, '
+                    'KernelSU late-load, or Magisk). Grant root to Shell '
+                    '(com.android.shell), then recheck.',
+                  ),
+                  onTap: () => Navigator.pop(ctx, 'custom'),
+                ),
+              ),
+              const SizedBox(height: 10),
+              Card(
+                margin: EdgeInsets.zero,
+                child: ListTile(
+                  leading: const Icon(Icons.bolt_rounded),
+                  title: const Text('Try built-in DFRoot'),
+                  subtitle: const Text(
+                    '1-click temp root for older security patches (e.g. Honor '
+                    '90 Lite on MagicOS 7.1 / 9). May fail on newer patches.',
+                  ),
+                  onTap: () => Navigator.pop(ctx, 'dfroot'),
+                ),
+              ),
+            ],
+          ),
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(ctx),
+            child: const Text('Cancel'),
+          ),
+        ],
+      ),
+    );
+  }
+
   Future<String?> _askApk() {
     final c = TextEditingController(text: _apkPath);
     return showDialog<String>(
@@ -379,68 +435,105 @@ class _WizardScreenState extends State<WizardScreen>
       return;
     }
 
-    final go = await _notice(
-      title: 'Notice',
-      body: 'Attempting temp-root',
-      ok: 'OK',
-      cancel: 'Cancel',
-    );
-    if (go != true) {
-      setState(() => _terminal = 'aborted');
-      return;
-    }
+    // Re-check for an existing `su` / `adb root` session before prompting.
+    try {
+      final det = await _backend.call('root_detect');
+      if (det['root'] == true) {
+        _done('dfroot', 'Root already active (uid 0)');
+        return;
+      }
+    } catch (_) {}
 
-    _begin('dfroot', 'DFRoot', 'Preparing DFRoot…');
-    if (_apkPath.isEmpty || !File(_apkPath).existsSync()) {
-      final p = await _askApk();
-      if (p == null || p.isEmpty) {
+    while (true) {
+      final choice = await _chooseRootMethod();
+      if (choice == null) {
         setState(() => _terminal = 'aborted');
         return;
       }
-      _apkPath = p;
-    }
 
-    final prep = await _backend.call('root_prepare', {'apk': _apkPath});
-    if (prep['already_root'] == true) {
-      _done('dfroot', 'Root already active (uid 0)');
-      return;
-    }
-    await _notice(
-      title: 'Notice',
-      body: 'Click launch root.',
-      okAfterSeconds: 5,
-    );
-
-    var rooted = false;
-    for (var attempt = 0; attempt < 3 && !rooted; attempt++) {
-      _begin('dfroot', 'DFRoot',
-          'Waiting for root channel (attempt ${attempt + 1}/3)…');
-      try {
-        await _backend.call('root_wait');
-        rooted = true;
-      } catch (e) {
-        if (attempt < 2) {
-          final retry = await _notice(
-            title: 'Root not achieved yet',
-            body: 'Tap LAUNCH ROOT in DFRoot on your phone, then click Retry '
-                '(or Cancel to stop waiting).\n\nDetails: $e',
-            ok: 'Retry',
-            cancel: 'Cancel',
+      if (choice == 'custom') {
+        _begin('dfroot', 'Temp root', 'Waiting for external root (su / adb root)…');
+        while (true) {
+          final check = await _notice(
+            title: 'Provide temporary root',
+            body: 'Run your temp-root tool (such as TimerRoot, MultiRoot, '
+                'KernelSU late-load, or Magisk) on your phone and grant root '
+                'to Shell (com.android.shell / ADB).\n\n'
+                'Once root is active, click Recheck root.',
+            ok: 'Recheck root',
+            cancel: 'Back',
           );
-          if (retry != true) {
-            _fail('dfroot', 'Temp root cancelled');
-            throw StateError('Temp root cancelled by user.');
+          if (check != true) break;
+          final det = await _backend.call('root_detect');
+          if (det['root'] == true) {
+            _done('dfroot', 'Root verified (uid 0)');
+            return;
           }
-        } else {
-          _fail('dfroot', 'Temp root timed out');
+          await _notice(
+            title: 'Root not detected yet',
+            body: 'ADB shell is not uid 0 and `su -c id` did not return root. '
+                'Make sure your temp-root succeeded and Shell has root '
+                'permission in your superuser manager, then try again.',
+            ok: 'OK',
+          );
+        }
+        continue;
+      }
+
+      // Built-in DFRoot path
+      _begin('dfroot', 'DFRoot', 'Preparing DFRoot…');
+      if (_apkPath.isEmpty || !File(_apkPath).existsSync()) {
+        final p = await _askApk();
+        if (p == null || p.isEmpty) {
+          continue;
+        }
+        _apkPath = p;
+      }
+
+      final prep = await _backend.call('root_prepare', {'apk': _apkPath});
+      if (prep['already_root'] == true) {
+        _done('dfroot', 'Root already active (uid 0)');
+        return;
+      }
+      await _notice(
+        title: 'Launch DFRoot on your phone',
+        body: 'DFRoot has been installed and opened on your phone.\n\n'
+            '1. Accept any Play Protect or USB install prompt if shown.\n'
+            '2. Tap LAUNCH ROOT in DFRoot on your phone.\n'
+            '3. Wait a moment, then click OK.\n\n'
+            'If DFRoot says not vulnerable or crashes, your security patch '
+            'may be too new; cancel waiting to switch to another temp-root '
+            'like TimerRoot or KernelSU.',
+        okAfterSeconds: 3,
+      );
+
+      var rooted = false;
+      for (var attempt = 0; attempt < 3 && !rooted; attempt++) {
+        _begin('dfroot', 'DFRoot',
+            'Waiting for DFRoot channel (attempt ${attempt + 1}/3)…');
+        try {
+          await _backend.call('root_wait');
+          rooted = true;
+        } catch (e) {
+          final retry = await _notice(
+            title: 'DFRoot did not get root',
+            body: 'Tap LAUNCH ROOT in DFRoot on your phone and click Retry, '
+                'or click Switch method to use your own temp-root '
+                '(TimerRoot / KernelSU / Magisk).\n\nDetails: $e',
+            ok: attempt < 2 ? 'Retry' : 'Switch method',
+            cancel: attempt < 2 ? 'Switch method' : null,
+          );
+          if (attempt >= 2 || retry != true) {
+            break;
+          }
         }
       }
+      if (rooted) {
+        _done('dfroot', 'Root verified (uid 0)');
+        return;
+      }
+      // Loop back to _chooseRootMethod() so the user can try custom root or cancel.
     }
-    if (!rooted) {
-      _fail('dfroot', 'Temp root could not be achieved after 3 attempts');
-      throw StateError('Temp root could not be achieved after 3 attempts.');
-    }
-    _done('dfroot', 'Root verified (uid 0)');
   }
 
   Future<void> _dumpPhase() async {

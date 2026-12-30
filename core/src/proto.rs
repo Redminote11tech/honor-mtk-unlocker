@@ -344,6 +344,7 @@ impl Server {
                 self.cmd_root_prepare(id, arg_string(&req.args, "apk").unwrap_or_default())
             }
             "root_wait" => self.cmd_root_wait(id),
+            "root_detect" => self.cmd_root_detect(id),
             "root_status" => self.cmd_root_status(id),
             "ensure_outdir" => self.cmd_ensure_outdir(id),
             "fetch_adb" => self.cmd_fetch_adb(id),
@@ -500,6 +501,28 @@ impl Server {
             Ok(_) => {
                 self.session = self.pending_session.take();
                 make_response(id, true, Some(json!({"root": true})), None)
+            }
+            Err(e) => make_response(id, false, None, Some(e)),
+        }
+    }
+
+    fn cmd_root_detect(&mut self, id: u64) -> Value {
+        if let Some(s) = &self.session {
+            if s.is_root() {
+                return make_response(id, true, Some(json!({"root": true})), None);
+            }
+        }
+        match self.adb.single_device() {
+            Ok(serial) => {
+                if let Some(existing) =
+                    RootSession::detect_existing(self.adb.clone(), serial)
+                {
+                    self.session = Some(existing);
+                    self.pending_session = None;
+                    make_response(id, true, Some(json!({"root": true})), None)
+                } else {
+                    make_response(id, true, Some(json!({"root": false})), None)
+                }
             }
             Err(e) => make_response(id, false, None, Some(e)),
         }
