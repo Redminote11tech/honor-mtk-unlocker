@@ -5,6 +5,7 @@ Open your **Honor MediaTek** device's bootloader. Fully supported on:
 - **Honor 600 Lite** (`LNA-NX1` / `HNLNA-M1`, Dimensity 7100 Elite / MT6858) - MagicOS 10 & MagicOS 11 *(live-verified, uses automatic UFS write-protect inactive-slot bypass)*
 - **Honor 400 Lite** (`ABR-NX1` / `ABR-N31` / `HNABR-M`, Dimensity 7025 Ultra / MT6855) - MagicOS 11 *(live-verified, uses automatic UFS write-protect inactive-slot bypass)*
 - **Honor X5c Plus** (`NLA-LX2P` / `HNNLA-M`, Helio G81 / MT6768/MT6769) - MagicOS 9 *(signature & preloader verified, no `v-cert-enhance`, pending live device test)*
+- **Honor X6c** (`NIC-LX2` / `NIC-L52` / `HNNIC-M1`, Helio G81 Ultra / MT6768/MT6769) - MagicOS 9 *(signature & preloader verified, no `v-cert-enhance`, pending live device test)*
 - **Honor Magic8 Pro Air** (`LDY-AN00` / `HNLDY-M`, MT6993) - MagicOS 10
 
 *(Note: **Honor X6b (`JDY-LX2`)** is **not supported** because its preloader ships MediaTek's `v-cert-enhance` `secure_lib` patch, which rejects the `cert2` override and causes a bootloop.)*
@@ -88,7 +89,7 @@ makepkg -si
 Or install a release package with pacman:
 
 ```bash
-sudo pacman -U honor-mtk-unlocker-0.1.11-1-x86_64.pkg.tar.zst
+sudo pacman -U honor-mtk-unlocker-0.1.12-1-x86_64.pkg.tar.zst
 ```
 
 Launch "Honor MTK Unlocker" from your application menu.
@@ -142,6 +143,7 @@ its own directory before falling back to `PATH`.
 | Honor 600 Lite — MagicOS 10/11 (`LNA-NX1` / `HNLNA-M1`, Dimensity 7100 Elite / MT6858, AArch64, live-verified) | `0x14398` | `bb ff ff 97` | `20 00 80 52` |
 | Honor 400 Lite — MagicOS 11 (`ABR-NX1` / `HNABR-M`, Dimensity 7025 Ultra / MT6855, AArch64, live-verified) | `0x134a8` | `ba ff ff 97` | `20 00 80 52` |
 | Honor X5c Plus — MagicOS 9 (`NLA-LX2P`, `9.0.0.294(C185E7R103P1)`, Helio G81 / MT6768/MT6769, preloader verified, pending live test) | `0x4c874` | `05 46 40 b3` | `01 25 00 bf` |
+| Honor X6c — MagicOS 9 (`NIC-LX2` / `NIC-L52`, `9.0.0.248(C185E4R103P2)`, Helio G81 Ultra / MT6768/MT6769, preloader verified, pending live test) | `0x4c86c` | `05 46 40 b3` | `01 25 00 bf` |
 | Magic8 Pro Air — MagicOS 10 (`LDY-AN00`, MT6993) | `0x156a4` (8 sites) | `b8 ff ff 97` | `20 00 80 52` |
 
 The MagicOS 7.1, 9, and Honor X6b MagicOS 10 patches are single-site Thumb-2

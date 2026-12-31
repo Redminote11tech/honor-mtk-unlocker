@@ -47,6 +47,7 @@ pub fn out_file() -> String {
 /// - Honor 90 Lite: CRT-NX1 / CRT-N31 / HNCRT-M2 (CRT-N prefix)
 /// - Magic8 Pro Air: LDY-AN00 / HNLDY-M
 /// - Honor X5c Plus: NLA-LX2P / HNNLA-M
+/// - Honor X6c: NIC-LX2 / NIC-L52 / HNNIC-M1
 /// - Honor 600 Lite: LNA-NX1 / HNLNA-M1
 /// - Honor 400 Lite: ABR-NX1 / ABR-N31 / HNABR-M
 pub fn is_honor90_lite(model: &str) -> bool {
@@ -59,6 +60,9 @@ pub fn is_honor90_lite(model: &str) -> bool {
         || m.starts_with("NLA-LX2P")
         || m.starts_with("HNNLA-M")
         || m.contains("X5C PLUS")
+        || m.starts_with("NIC-L")
+        || m.starts_with("HNNIC-M")
+        || m.contains("X6C")
         || m.starts_with("LNA-N")
         || m.starts_with("HNLNA-M")
         || m.contains("600 LITE")
@@ -104,6 +108,10 @@ mod tests {
         assert!(is_honor90_lite("NLA-LX2P"));
         assert!(is_honor90_lite("HNNLA-M"));
         assert!(is_honor90_lite("Honor X5c Plus"));
+        assert!(is_honor90_lite("NIC-LX2"));
+        assert!(is_honor90_lite("NIC-L52"));
+        assert!(is_honor90_lite("HNNIC-M1"));
+        assert!(is_honor90_lite("Honor X6c"));
         assert!(is_honor90_lite("LNA-NX1"));
         assert!(is_honor90_lite("HNLNA-M1"));
         assert!(is_honor90_lite("Honor 600 Lite"));
