@@ -794,8 +794,7 @@ impl HonorApp {
                             "Honor 90 Lite (CRT-NX1 / Dimensity 6020 / MT6833) - MagicOS 7.1 & 9 (live-verified)",
                             "Honor 600 Lite (LNA-NX1 / Dimensity 7100 Elite / MT6858) - MagicOS 10 & 11 (live-verified)",
                             "Honor 400 Lite (ABR-NX1 / Dimensity 7025 Ultra / MT6855) - MagicOS 11 (live-verified)",
-                            "Honor X6b (JDY-LX2 / Helio G85 / MT6768) - MagicOS 10 (non-v-cert-enhance preloader only)",
-                            "Honor X5c Plus (NLA-LX2P / Helio G81 / MT6768/69) - MagicOS 9 (pending live test)",
+                            "Honor X5c Plus (NLA-LX2P / Helio G81 / MT6768/69) - MagicOS 9 (preloader verified, pending live test)",
                             "Honor Magic8 Pro Air (LDY-AN00 / MT6993) - MagicOS 10",
                         ] {
                             ui.label(RichText::new(format!("•  {line}")).size(13.0).color(TEXT_MUTED));

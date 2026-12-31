@@ -46,7 +46,6 @@ pub fn out_file() -> String {
 /// Model check. Supported devices:
 /// - Honor 90 Lite: CRT-NX1 / CRT-N31 / HNCRT-M2 (CRT-N prefix)
 /// - Magic8 Pro Air: LDY-AN00 / HNLDY-M
-/// - Honor X6b: JDY-LX2 / JDY-L52 / HNJDY-M1 (JDY-L prefix)
 /// - Honor X5c Plus: NLA-LX2P / HNNLA-M
 /// - Honor 600 Lite: LNA-NX1 / HNLNA-M1
 /// - Honor 400 Lite: ABR-NX1 / ABR-N31 / HNABR-M
@@ -57,9 +56,6 @@ pub fn is_honor90_lite(model: &str) -> bool {
         || m.contains("90 LITE")
         || m.starts_with("LDY-AN00")
         || m.starts_with("HNLDY-M")
-        || m.starts_with("JDY-L")
-        || m.starts_with("HNJDY-M")
-        || m.contains("X6B")
         || m.starts_with("NLA-LX2P")
         || m.starts_with("HNNLA-M")
         || m.contains("X5C PLUS")
@@ -101,16 +97,19 @@ mod tests {
     fn supported_models_recognized() {
         assert!(is_honor90_lite("CRT-NX1"));
         assert!(is_honor90_lite("LDY-AN00"));
-        assert!(is_honor90_lite("JDY-LX2"));
-        assert!(is_honor90_lite("JDY-L52"));
-        assert!(is_honor90_lite("HNJDY-M1"));
-        assert!(is_honor90_lite("Honor X6b"));
+        assert!(!is_honor90_lite("JDY-LX2"));
+        assert!(!is_honor90_lite("JDY-L52"));
+        assert!(!is_honor90_lite("HNJDY-M1"));
+        assert!(!is_honor90_lite("Honor X6b"));
         assert!(is_honor90_lite("NLA-LX2P"));
         assert!(is_honor90_lite("HNNLA-M"));
         assert!(is_honor90_lite("Honor X5c Plus"));
         assert!(is_honor90_lite("LNA-NX1"));
         assert!(is_honor90_lite("HNLNA-M1"));
         assert!(is_honor90_lite("Honor 600 Lite"));
+        assert!(is_honor90_lite("ABR-NX1"));
+        assert!(is_honor90_lite("HNABR-M"));
+        assert!(is_honor90_lite("Honor 400 Lite"));
     }
 
     #[test]

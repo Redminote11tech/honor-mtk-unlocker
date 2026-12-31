@@ -66,7 +66,7 @@ impl FpVariant {
             FpVariant::Magicos71 => "MagicOS 7.1 (fb-unlock init @ 0x403c4)",
             FpVariant::Magicos9 => "MagicOS 9 (fb-unlock init @ 0x4acc0)",
             FpVariant::Magicos10Ldy => "MagicOS 10 (LDY-AN00, 8-site patch + CERT2 override)",
-            FpVariant::Magicos10Jdy => "MT6768 MagicOS 9/10 (JDY/NLA, fb-unlock init)",
+            FpVariant::Magicos10Jdy => "MT6768/MT6769 MagicOS 9 (NLA-LX2P, fb-unlock init)",
             FpVariant::Magicos10Lna => "MagicOS 10/11 (LNA-NX1, MT6858 aarch64 @ 0x14398)",
             FpVariant::Magicos11Abr => "MagicOS 11 (ABR-NX1, MT6855 aarch64 @ 0x134a8)",
         }

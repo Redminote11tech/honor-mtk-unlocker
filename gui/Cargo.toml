@@ -1,6 +1,6 @@
 [package]
 name = "honor_mtk_unlocker_gui"
-version = "0.1.9"
+version = "0.1.10"
 edition = "2021"
 description = "Honor MTK Unlocker - Single-binary native GUI (egui + honor_core)"
 license = "GPL-3.0-or-later"
