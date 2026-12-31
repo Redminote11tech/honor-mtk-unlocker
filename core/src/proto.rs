@@ -115,6 +115,7 @@ fn now_iso8601() -> String {
 #[derive(Debug)]
 pub struct SupportPackResult {
     pub dir: PathBuf,
+    pub zip_path: Option<PathBuf>,
     pub manifest: PathBuf,
     pub template: PathBuf,
     pub pr_template: String,
@@ -246,10 +247,12 @@ pub fn make_support_pack(
          - {lk_a} (sha256 {sha_a})\n\
          - {lk_b} (sha256 {sha_b})\n\
          - {preloader} (sha256 {sha_pl})\n\n\
-         Attach `lk_a.bin`, `lk_b.bin`, and `preloader.bin` (if present) to a\n\
-         GitHub issue (GitHub allows up to 25 MB attachments; do not commit raw\n\
-         dumps to git). Do not attach seccfg, oeminfo, or any other partition\n\
-         dumps.\n\n\
+         Attach the generated `.zip` (containing `lk_a.bin`, `lk_b.bin`,\n\
+         `preloader.bin` if present, and `manifest.json`) to a GitHub issue.\n\
+         No GitHub account? Send the `.zip` directly to:\n\
+         - Discord: @jadeaoi\n\
+         - Telegram: @RedmiNote11HypeTech\n\n\
+         Do not attach seccfg, oeminfo, or any other partition dumps.\n\n\
          `lk_a.bin`/`lk_b.bin` let a contributor derive the patch fingerprint in\n\
          `core/src/lk.rs`, and `preloader.bin` lets reviewers verify that the\n\
          preloader accepts the `cert2` hash-override block.",
@@ -325,8 +328,28 @@ pub fn make_support_pack(
     std::fs::write(&template_path, &pr_template)
         .map_err(|e| format!("cannot write template: {e}"))?;
 
+    // Auto-zip the support pack into a single file in `outdir` so users can
+    // easily attach or send it via GitHub, Discord, or Telegram.
+    let safe_model: String = info
+        .model
+        .chars()
+        .map(|c| {
+            if c.is_ascii_alphanumeric() || matches!(c, '.' | '_' | '-') {
+                c
+            } else {
+                '_'
+            }
+        })
+        .collect();
+    let zip_dest = outdir.join(format!("support-pack-{safe_model}-{safe_serial}.zip"));
+    let zip_path = match create_support_zip(&dir, &zip_dest) {
+        Ok(()) => Some(zip_dest),
+        Err(_) => None,
+    };
+
     Ok(SupportPackResult {
         dir,
+        zip_path,
         manifest: manifest_path,
         template: template_path,
         pr_template,
@@ -337,6 +360,29 @@ pub fn make_support_pack(
         model: info.model,
         serial,
     })
+}
+
+fn create_support_zip(dir: &Path, zip_dest: &Path) -> Result<(), String> {
+    let file = std::fs::File::create(zip_dest).map_err(|e| e.to_string())?;
+    let mut writer = zip::ZipWriter::new(file);
+    let opts = zip::write::SimpleFileOptions::default()
+        .compression_method(zip::CompressionMethod::Deflated);
+    for entry in std::fs::read_dir(dir).map_err(|e| e.to_string())? {
+        let entry = entry.map_err(|e| e.to_string())?;
+        let path = entry.path();
+        if !path.is_file() {
+            continue;
+        }
+        let Some(name) = path.file_name().and_then(|n| n.to_str()) else {
+            continue;
+        };
+        let bytes = std::fs::read(&path).map_err(|e| e.to_string())?;
+        writer.start_file(name, opts).map_err(|e| e.to_string())?;
+        use std::io::Write;
+        writer.write_all(&bytes).map_err(|e| e.to_string())?;
+    }
+    writer.finish().map_err(|e| e.to_string())?;
+    Ok(())
 }
 
 impl Server {

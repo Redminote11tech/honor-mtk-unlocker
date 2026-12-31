@@ -62,13 +62,17 @@ Not supported yet? The tool can make a support pack for you:
 3. The tool attempts temporary root, then dumps both LK slots, `preloader`
    (best-effort, so reviewers can verify `cert2` override support), and device
    identity (model, build, SoC, kernel).
-4. It writes `support-pack-<serial>/` with `lk_a.bin`, `lk_b.bin`,
-   `preloader.bin` (when readable), `manifest.json` and `PR_TEMPLATE.md`.
+4. It writes `support-pack-<serial>/` **and automatically zips it** into
+   `support-pack-<model>-<serial>.zip` containing `lk_a.bin`, `lk_b.bin`,
+   `preloader.bin` (from by-name or eMMC/UFS boot LUNs), `manifest.json`, and
+   `PR_TEMPLATE.md`.
 
-Open a GitHub issue and attach the support folder (do not commit raw binary
-dumps to git). A contributor can then verify `preloader` + LK and add a
-fingerprint to `core/src/lk.rs` (`all_recipes`) with a unit test. Unknown
-firmware is never guessed; it is refused until a fingerprint exists.
+Open a GitHub issue and attach the `.zip` (do not commit raw binary dumps to
+git). No GitHub account? Send the `.zip` directly to **Discord (`@jadeaoi`)**
+or **Telegram (`@RedmiNote11HypeTech`)**. A contributor can then verify
+`preloader` + LK and add a fingerprint to `core/src/lk.rs` (`all_recipes`) with
+a unit test. Unknown firmware is never guessed; it is refused until a
+fingerprint exists.
 
 ## Quick start on Linux
 
@@ -84,7 +88,7 @@ makepkg -si
 Or install a release package with pacman:
 
 ```bash
-sudo pacman -U honor-mtk-unlocker-0.1.10-1-x86_64.pkg.tar.zst
+sudo pacman -U honor-mtk-unlocker-0.1.11-1-x86_64.pkg.tar.zst
 ```
 
 Launch "Honor MTK Unlocker" from your application menu.

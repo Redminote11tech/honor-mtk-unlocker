@@ -763,6 +763,7 @@ impl HonorApp {
             WaitDfRoot,
             ExecuteUnlock,
             CopyText(String, String),
+            OpenFolder(PathBuf),
         }
 
         let mut action = Action::None;
@@ -876,8 +877,9 @@ impl HonorApp {
                     ui.label(
                         RichText::new(
                             "This MediaTek device is not in the verified firmware catalog yet. \
-                             Unknown firmware is never guessed. You can create a read-only Support Pack \
-                             (LK + preloader dumps and device manifest) to open a GitHub issue.",
+                             Unknown firmware is never guessed. Click below to create a read-only \
+                             Support Pack (.zip with lk_a, lk_b, preloader, and device info) and \
+                             send it via GitHub Issue, Discord (@jadeaoi), or Telegram (@RedmiNote11HypeTech).",
                         )
                         .color(TEXT_MUTED),
                     );
@@ -1189,11 +1191,36 @@ impl HonorApp {
 
             Screen::DoneSupport(pack) => {
                 card(ui, |ui| {
+                    let share_path = pack
+                        .zip_path
+                        .as_ref()
+                        .unwrap_or(&pack.dir)
+                        .display()
+                        .to_string();
                     banner(
                         ui,
-                        &format!("Support pack saved to: {}", pack.dir.display()),
+                        &format!("Support pack ready: {share_path}"),
                         ACCENT_GREEN,
                     );
+                    ui.add_space(10.0);
+                    subcard(ui, |ui| {
+                        ui.label(
+                            RichText::new("How to submit (no GitHub account required)")
+                                .strong()
+                                .color(TEXT_PRIMARY),
+                        );
+                        ui.add_space(4.0);
+                        ui.label(
+                            RichText::new(
+                                "Send the generated .zip file using any of these:\n\
+                                 •  GitHub Issues: github.com/Redminote11tech/honor-mtk-unlocker/issues\n\
+                                 •  Discord: @jadeaoi\n\
+                                 •  Telegram: @RedmiNote11HypeTech",
+                            )
+                            .size(13.0)
+                            .color(TEXT_MUTED),
+                        );
+                    });
                     ui.add_space(10.0);
                     subcard(ui, |ui| {
                         ui.label(RichText::new("Captured files").strong().color(TEXT_PRIMARY));
@@ -1215,10 +1242,19 @@ impl HonorApp {
                         }
                     });
                     ui.add_space(14.0);
-                    ui.horizontal(|ui| {
-                        if primary_button(ui, "Copy folder path").clicked() {
+                    ui.horizontal_wrapped(|ui| {
+                        if primary_button(ui, "Open Folder").clicked() {
+                            let target = pack
+                                .zip_path
+                                .as_ref()
+                                .and_then(|p| p.parent())
+                                .map(|p| p.to_path_buf())
+                                .unwrap_or_else(|| pack.dir.clone());
+                            action = Action::OpenFolder(target);
+                        }
+                        if secondary_button(ui, "Copy .zip path").clicked() {
                             action = Action::CopyText(
-                                pack.dir.display().to_string(),
+                                share_path,
                                 "Support pack path copied!".into(),
                             );
                         }
@@ -1283,8 +1319,20 @@ impl HonorApp {
                 ctx.copy_text(text);
                 self.set_toast(toast);
             }
+            Action::OpenFolder(dir) => {
+                open_folder(&dir);
+            }
         }
     }
+}
+
+fn open_folder(path: &std::path::Path) {
+    #[cfg(target_os = "windows")]
+    let _ = std::process::Command::new("explorer").arg(path).spawn();
+    #[cfg(target_os = "macos")]
+    let _ = std::process::Command::new("open").arg(path).spawn();
+    #[cfg(all(unix, not(target_os = "macos")))]
+    let _ = std::process::Command::new("xdg-open").arg(path).spawn();
 }
 
 // ---- UI helpers ------------------------------------------------------------

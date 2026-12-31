@@ -71,31 +71,69 @@ pub fn resolve_by_name(session: &RootSession, name: &str) -> Result<String, Stri
         .ok_or_else(|| format!("partition '{name}' not found on device"))
 }
 
-/// Resolve the preloader partition. Names vary between builds.
-pub fn resolve_preloader(session: &RootSession) -> Result<String, String> {
+/// Return `(label, block_path)` for every readable preloader partition on the
+/// device: checks `/dev/block/by-name/{preloader_a,preloader_b,preloader}`
+/// first, then falls back to raw eMMC/UFS boot LUNs (`mmcblk0boot0/1`,
+/// `sda`/`sdb`) ONLY if their first 4 KiB contains an MTK preloader header
+/// (`EMMC_BOOT`, `UFS_BOOT`, or `MMM`).
+pub fn preloader_candidates(session: &RootSession) -> Vec<(String, String)> {
+    let mut out = Vec::new();
+    let mut seen = std::collections::HashSet::new();
     for name in ["preloader_a", "preloader_b", "preloader"] {
         if let Ok(p) = resolve_by_name(session, name) {
-            return Ok(p);
+            if seen.insert(p.clone()) {
+                out.push((name.to_string(), p));
+            }
         }
     }
-    Err("preloader partition not found (looked for preloader_a/_b/preloader)".to_string())
+    for (label, raw_path) in [
+        ("mmcblk0boot0", "/dev/block/mmcblk0boot0"),
+        ("mmcblk0boot1", "/dev/block/mmcblk0boot1"),
+        ("sda", "/dev/block/sda"),
+        ("sdb", "/dev/block/sdb"),
+    ] {
+        if seen.contains(raw_path) {
+            continue;
+        }
+        let q = sh_quote(raw_path);
+        let cmd = format!(
+            "[ -b {q} ] && dd if={q} bs=4096 count=1 2>/dev/null | grep -a -qE 'EMMC_BOOT|UFS_BOOT|MMM' && echo MTK_PL; true"
+        );
+        if let Ok(res) = session.exec(&cmd) {
+            if res.contains("MTK_PL") {
+                seen.insert(raw_path.to_string());
+                out.push((label.to_string(), raw_path.to_string()));
+            }
+        }
+    }
+    out
 }
 
-/// Fast on-device scan of `preloader_a` / `preloader_b` / `preloader` for
-/// MediaTek's `v-cert-enhance` hardened `secure_lib` marker, which patches the
-/// `cert2` DER hash-override and causes a bootloop if LK is modified.
-/// Returns `Some(partition_name)` if detected, `None` otherwise.
+/// Resolve the preloader partition. Names vary between builds (by-name or
+/// raw eMMC/UFS boot LUNs).
+pub fn resolve_preloader(session: &RootSession) -> Result<String, String> {
+    preloader_candidates(session)
+        .into_iter()
+        .next()
+        .map(|(_, path)| path)
+        .ok_or_else(|| {
+            "preloader partition not found (looked for preloader_a/_b/preloader and eMMC/UFS boot LUNs)".to_string()
+        })
+}
+
+/// Fast on-device scan of all preloader partitions (by-name and eMMC/UFS boot
+/// LUNs) for MediaTek's `v-cert-enhance` hardened `secure_lib` marker, which
+/// patches the `cert2` DER hash-override and causes a bootloop if LK is
+/// modified. Returns `Some(label)` if detected, `None` otherwise.
 pub fn preloader_has_v_cert_enhance(session: &RootSession) -> Option<String> {
-    for name in ["preloader_a", "preloader_b", "preloader"] {
-        if let Ok(path) = resolve_by_name(session, name) {
-            let q_path = sh_quote(&path);
-            let cmd = format!(
-                "grep -a -o 'v-cert-enhance' {q_path} 2>/dev/null | head -n 1; true"
-            );
-            if let Ok(out) = session.exec(&cmd) {
-                if out.contains("v-cert-enhance") {
-                    return Some(name.to_string());
-                }
+    for (label, path) in preloader_candidates(session) {
+        let q_path = sh_quote(&path);
+        let cmd = format!(
+            "grep -a -o 'v-cert-enhance' {q_path} 2>/dev/null | head -n 1; true"
+        );
+        if let Ok(out) = session.exec(&cmd) {
+            if out.contains("v-cert-enhance") {
+                return Some(label);
             }
         }
     }
