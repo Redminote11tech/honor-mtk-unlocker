@@ -3,7 +3,7 @@ name = "honor_core"
 version = "0.1.0"
 edition = "2021"
 description = "Honor Tool core: device check, temproot, LK/seccfg parse & patch, unlock orchestration."
-license = "MIT"
+license = "GPL-3.0-or-later"
 
 [lib]
 name = "honor_core"
